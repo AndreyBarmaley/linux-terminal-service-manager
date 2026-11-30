@@ -106,7 +106,7 @@ namespace LTSM {
         XCB::Size windowSize_;
 
         std::chrono::time_point<std::chrono::steady_clock> appStart;
-        mutable std::atomic<uint16_t> decoder_jobs_{0};
+        std::atomic<uint16_t> decoder_jobs_{0};
 
         int xcbDpi = 0;
         int port_ = 5900;
@@ -136,7 +136,7 @@ namespace LTSM {
         void setPixel(const XCB::Point &, uint32_t pixel) const override;
         void fillPixel(const XCB::Region &, uint32_t pixel) const override;
         void updateRawPixels(const XCB::Region &, std::vector<uint8_t>&&, uint32_t pitch, const PixelFormat &) const override;
-        void postDecoderJob(RFB::PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) const override;
+        void postDecoderJob(RFB::PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) override;
         void waitDecoderJobs(void) const override;
         const PixelFormat & clientFormat(void) const override;
         XCB::Size clientSize(void) const override;

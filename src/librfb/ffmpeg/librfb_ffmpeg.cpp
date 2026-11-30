@@ -284,13 +284,13 @@ namespace LTSM {
         Application::info("{}: {}, size: {}", NS_FuncNameV, RFB::encodingName(getType()), csz);
     }
 
-    RFB::FrameBufferPackets RFB::EncodingFFmpeg::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingFFmpeg::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
 
         if(! avcctx ||
             (fb.width() != avcctx->width || fb.height() != avcctx->height)) {
             if(auto own = const_cast<EncodingFFmpeg*>(this)) {
-                own->threads = st->encodingThreads();
-                own->initContext(fb.region().toSize(), st->serverFormat());
+                own->threads = st.encodingThreads();
+                own->initContext(fb.region().toSize(), st.serverFormat());
             }
             if(fb.width() != avcctx->width || fb.height() != avcctx->height) {
                 Application::error("{}: context failed, fb sz: {}", NS_FuncNameV, fb.region().toSize());
@@ -515,7 +515,7 @@ namespace LTSM {
         Application::debug(DebugType::Enc, "{}: success", NS_FuncNameV);
     }
 
-    void RFB::DecodingFFmpeg::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingFFmpeg::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::trace(DebugType::Enc, "{}: decoding region {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         if(! localFrame || XCB::Size(localFrame->width, localFrame->height) != rend.clientSize()) {

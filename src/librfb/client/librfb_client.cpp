@@ -505,7 +505,7 @@ namespace LTSM {
         co_return;
     }
 
-    void RFB::ClientDecoder::asyncSendBuf(BinaryBuf&& buf) const {
+    void RFB::ClientDecoder::asyncSendBuf(BinaryBuf&& buf) {
         if(! packets_channel_.is_open()) {
             Application::warning("{}: transfer channel invalid", NS_FuncNameV);
             return;
@@ -701,7 +701,7 @@ namespace LTSM {
 #endif
     }
 
-    void RFB::ClientDecoder::sendPixelFormat(void) const {
+    void RFB::ClientDecoder::sendPixelFormat(void) {
         const auto & pf = clientFormat();
         Application::debug(DebugType::Rfb, "{}: local pixel format: bpp: {}, bigendian: {}, red({:#010x}), green({:#010x}), blue({:#010x})",
                            NS_FuncNameV, pf.bitsPerPixel(), (int) platformBigEndian(),
@@ -729,7 +729,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendEncodings(const std::list<int> & encodings) const {
+    void RFB::ClientDecoder::sendEncodings(const std::list<int> & encodings) {
         for(const auto & type : encodings) {
             Application::debug(DebugType::Rfb, "{}: {}", NS_FuncNameV, encodingName(type));
         }
@@ -747,12 +747,12 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendFrameBufferUpdate(bool incr) const {
+    void RFB::ClientDecoder::sendFrameBufferUpdate(bool incr) {
         auto crt = XCB::Region(XCB::Point(0, 0), clientSize());
         sendFrameBufferUpdate(crt, incr);
     }
 
-    void RFB::ClientDecoder::sendFrameBufferUpdate(const XCB::Region & reg, bool incr) const {
+    void RFB::ClientDecoder::sendFrameBufferUpdate(const XCB::Region & reg, bool incr) {
         Application::debug(DebugType::Rfb, "{}: region: {}", NS_FuncNameV, reg);
 
         StreamBuf sb(10);
@@ -784,7 +784,7 @@ namespace LTSM {
         continueUpdatesProcessed = enable;
     }
 
-    void RFB::ClientDecoder::sendSetDesktopSize(const XCB::Size & wsz) const {
+    void RFB::ClientDecoder::sendSetDesktopSize(const XCB::Size & wsz) {
         Application::info("{}: size: {}", NS_FuncNameV, wsz);
 
         StreamBuf sb(24);
@@ -808,7 +808,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendKeyEvent(bool pressed, uint32_t keysym, uint16_t scancode) const {
+    void RFB::ClientDecoder::sendKeyEvent(bool pressed, uint32_t keysym, uint16_t scancode) {
         Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, pressed: {}", NS_FuncNameV, keysym, (int) pressed);
 
         // support: ENCODING_LTSM_KEYB
@@ -831,7 +831,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) const {
+    void RFB::ClientDecoder::sendPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) {
         Application::debug(DebugType::Rfb, "{}: pointer: {}, buttons: {:#04x}", NS_FuncNameV, XCB::Point(posx, posy), buttons);
 
         StreamBuf sb(6);
@@ -844,7 +844,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendCutText(std::span<const uint8_t> buf, bool ext) const {
+    void RFB::ClientDecoder::sendCutText(std::span<const uint8_t> buf, bool ext) {
         StreamBuf sb(8);
 
         sb.writeInt8(RFB::CLIENT_CUT_TEXT).
@@ -870,7 +870,7 @@ namespace LTSM {
         asyncSendBuf(buf);
     }
 
-    void RFB::ClientDecoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) const {
+    void RFB::ClientDecoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) {
         Application::debug(DebugType::Channels, "{}: id: {}, data size: {}", NS_FuncNameV, channel, buf.size());
 
         StreamBuf sb(5);

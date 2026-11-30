@@ -428,7 +428,7 @@ void ChannelBase::systemChannelErrorEvent(const JsonObject & jo) {
     }
 }
 
-bool ChannelBase::sendSystemTransferFiles(std::forward_list<std::string>&& files) const {
+bool ChannelBase::sendSystemTransferFiles(std::forward_list<std::string>&& files) {
     Application::info("{}", NS_FuncNameV);
 
     std::erase_if(files, [](auto & file) {

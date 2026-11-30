@@ -53,14 +53,14 @@ namespace LTSM {
             void writeData(std::span<const uint8_t>);
             void writeDataSize(uint32_t len = 0);
 
-            int writePixel(const EncoderStream*, uint32_t pixel);
-            int writeCPixel(const EncoderStream*, uint32_t pixel);
+            int writePixel(EncoderStream&, uint32_t pixel);
+            int writeCPixel(EncoderStream&, uint32_t pixel);
 
 	    int writeRawPixel(uint32_t pixel, uint8_t bpp, bool be);
             int writeRunLength(uint32_t length);
 
-            int writeRawRegionPixels(const EncoderStream*, const XCB::Region &, const FrameBuffer &);
-            static BinaryBuf getRawRegionPixels(const EncoderStream*, const XCB::Region &, const FrameBuffer &);
+            int writeRawRegionPixels(EncoderStream&, const XCB::Region &, const FrameBuffer &);
+            static BinaryBuf getRawRegionPixels(EncoderStream&, const XCB::Region &, const FrameBuffer &);
 
             std::span<const uint8_t> span(void) const;
             std::span<uint8_t> encodeData(void);
@@ -80,7 +80,7 @@ namespace LTSM {
             virtual bool isDisplaySize(const XCB::Size&) const = 0;
 
             virtual uint16_t encodingThreads(void) const = 0;
-            virtual std::future<BinaryBuf> postEncoderJob(PostEncoderJobCb &&, XCB::Region) const = 0;
+            virtual std::future<BinaryBuf> postEncoderJob(PostEncoderJobCb &&, XCB::Region) = 0;
         };
 
         /// EncodingBase
@@ -95,7 +95,7 @@ namespace LTSM {
             EncodingBase(int v);
             virtual ~EncodingBase() = default;
 
-            virtual FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const = 0;
+            virtual FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const = 0;
 
             virtual void resizedEvent(const XCB::Size &) { /* empty */ }
             virtual bool setEncodingOptions(const std::forward_list<std::string> &) {
@@ -110,11 +110,11 @@ namespace LTSM {
         /// EncodingRaw
         class EncodingRaw : public EncodingBase {
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &,
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &,
                     const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "Raw";
             }
@@ -124,13 +124,13 @@ namespace LTSM {
 
         /// EncodingRRE
         class EncodingRRE : public EncodingBase {
-            void writeRectsTo(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, int back,
+            void writeRectsTo(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, int back,
                            const std::list<XCB::RegionPixel> &) const;
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return getType() == ENCODING_CORRE ? "CoRRE" : "RRE";
             }
@@ -144,16 +144,16 @@ namespace LTSM {
 
         /// EncodingHexTile
         class EncodingHexTile : public EncodingBase {
-            void writeRegionToForeground(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, int back,
+            void writeRegionToForeground(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, int back,
                                       const std::list<XCB::RegionPixel> &) const;
-            void writeRegionToColored(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, int back,
+            void writeRegionToColored(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, int back,
                                    const std::list<XCB::RegionPixel> &) const;
-            void writeRegionToRaw(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &) const;
+            void writeRegionToRaw(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &) const;
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "HexTile";
             }
@@ -163,19 +163,19 @@ namespace LTSM {
 
         /// EncodingTRLE
         class EncodingTRLE : public EncodingBase {
-            void writeRegionToPacked(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, const Tools::StreamBitsPack::Field &,
+            void writeRegionToPacked(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, const Tools::StreamBitsPack::Field &,
                                   const PixelMapPalette &) const;
-            void writeRegionToPlain(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, const PixelLengthList &) const;
-            void writeRegionToPalette(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &, const PixelMapPalette &,
+            void writeRegionToPlain(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, const PixelLengthList &) const;
+            void writeRegionToPalette(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &, const PixelMapPalette &,
                                    const PixelLengthList &) const;
-            void writeRegionToRaw(EncodePacket&, const EncoderStream*, const XCB::Region &, const FrameBuffer &) const;
+            void writeRegionToRaw(EncodePacket&, EncoderStream&, const XCB::Region &, const FrameBuffer &) const;
           protected:
             EncodingTRLE(bool zlre) : EncodingBase(zlre ? ENCODING_ZRLE : ENCODING_TRLE) {}
 
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "TRLE";
             }
@@ -188,7 +188,7 @@ namespace LTSM {
             std::unique_ptr<ZLib::DeflateBase> zlib_;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "ZRLE";
             }
@@ -202,10 +202,10 @@ namespace LTSM {
             int zlevel;
 
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "ZLib";
             }
@@ -217,11 +217,11 @@ namespace LTSM {
         /// EncodingLZ4
         class EncodingLZ4 : public EncodingBase {
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
             EncodingRet writeCompressPacket(std::span<const uint8_t> buf, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "LZ4";
             }
@@ -235,10 +235,10 @@ namespace LTSM {
             int jpegSamp = TJSAMP_420;
 
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "TJPG";
             }
@@ -255,10 +255,10 @@ namespace LTSM {
             EncodingQOI(bool lz4) : EncodingBase(lz4 ? ENCODING_LTSM_ZQOI : ENCODING_LTSM_QOI) {}
             void writeEncodeBGRx(const FrameBuffer &, const XCB::Region &, const PixelFormat &, EncodePacket &) const;
 
-            virtual EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
+            virtual EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const;
 
           public:
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
             const char* getTypeName(void) const override {
                 return "QOI";
             }
@@ -269,7 +269,7 @@ namespace LTSM {
         /// EncodingZQOI
         class EncodingZQOI : public EncodingQOI {
           protected:
-            EncodingRet writeRegionTo(const EncoderStream*, const XCB::Point &, const FrameBuffer &, XCB::Region) const final;
+            EncodingRet writeRegionTo(EncoderStream&, const XCB::Point &, const FrameBuffer &, XCB::Region) const final;
 
           public:
             const char* getTypeName(void) const override {

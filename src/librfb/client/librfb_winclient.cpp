@@ -36,7 +36,7 @@ namespace LTSM {
     RFB::WinClient::WinClient(const asio::any_io_executor& ctx) : ClientDecoder(ctx) {
     }
 
-    void RFB::WinClient::extClipboardSendBuf(std::vector<uint8_t>&& buf) const {
+    void RFB::WinClient::extClipboardSendBuf(std::vector<uint8_t>&& buf) {
         Application::debug(DebugType::X11Cli, "{}, length: {}", NS_FuncNameV, buf.size());
         sendCutText(buf, true);
     }
@@ -54,8 +54,7 @@ namespace LTSM {
         Application::debug(DebugType::WinCli, "{}", NS_FuncNameV);
 
         /*
-                auto ptr = const_cast<RFB::WinClient*>(this);
-                if(auto copy = static_cast<XCB::ModuleCopySelection*>(ptr->getExtension(XCB::Module::SELECTION_COPY)))
+                if(auto copy = static_cast<XCB::ModuleCopySelection*>(getExtension(XCB::Module::SELECTION_COPY)))
                 {
                     for(const auto & atom: ExtClip::typesToX11Atoms(type, *this))
                     {

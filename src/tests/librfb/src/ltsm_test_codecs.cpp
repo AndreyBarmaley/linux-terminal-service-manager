@@ -45,7 +45,7 @@ class TestEncoderStream : public RFB::EncoderStream {
         return 1;
     }
 
-    std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) const override {
+    std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) override {
         std::promise<BinaryBuf> promise;
         auto ret = promise.get_future();
         promise.set_value(func(reg));
@@ -96,7 +96,7 @@ class TestDecoderRender: public RFB::DecoderRender {
         return fb_.region().toSize();
     }
 
-    void postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) const override {
+    void postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) override {
         auto buf2 = func(buf1, reg, pitch, pf);
         assert(buf2.size() == static_cast<size_t>(pitch) * reg.height);
         updateRawPixels(reg, std::move(buf2), pitch, pf);
@@ -193,7 +193,7 @@ TYPED_TEST(CodecTypedTest1, LoopbackEncodeDecode) {
 
     // encoder process
     RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder-> getFrameBufferPackets(&encoderStream, srcFb));
+    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
     ASSERT_EQ(packets.size(), 1);
     StreamBufRef sb(packets.back().data(), packets.back().size());
@@ -257,7 +257,7 @@ TYPED_TEST(CodecTypedTest2, LoopbackEncodeDecode) {
 
     // encoder process
     RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder-> getFrameBufferPackets(&encoderStream, srcFb));
+    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
     ASSERT_TRUE(! packets.empty());
 
@@ -318,7 +318,7 @@ TYPED_TEST(CodecTypedTest3, LoopbackEncodeDecode) {
 
     // encoder process
     RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder-> getFrameBufferPackets(&encoderStream, srcFb));
+    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
     ASSERT_EQ(packets.size(), 1);
     StreamBufRef sb(packets.back().data(), packets.back().size());

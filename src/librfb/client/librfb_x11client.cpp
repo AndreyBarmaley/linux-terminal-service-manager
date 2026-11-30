@@ -40,7 +40,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Client::extClipboardSendBuf(std::vector<uint8_t>&& buf) const {
+    void RFB::X11Client::extClipboardSendBuf(std::vector<uint8_t>&& buf) {
         Application::debug(DebugType::X11Cli, "{}, length: {}", NS_FuncNameV, buf.size());
         sendCutText(buf, true);
     }
@@ -113,17 +113,15 @@ namespace LTSM {
         clipboard_ready_.cancel();
     }
 
-    void RFB::X11Client::selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) const {
+    void RFB::X11Client::selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) {
         // xcb context
         Application::debug(DebugType::X11Cli, "{}, atom: {:#010x}, length: {}", NS_FuncNameV, atom, buf.size());
 
-        if(auto ptr = const_cast<RFB::X11Client*>(this)) {
-            if(extClipboardRemoteCaps()) {
-                ptr->clientClipboard_.swap(buf);
-                ptr->clipboard_ready_.cancel();
-            } else {
-                sendCutText(buf, false /* ext mode */);
-            }
+        if(extClipboardRemoteCaps()) {
+            clientClipboard_.swap(buf);
+            clipboard_ready_.cancel();
+        } else {
+            sendCutText(buf, false /* ext mode */);
         }
     }
 
@@ -151,11 +149,10 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Client::selectionChangedEvent(void) const {
+    void RFB::X11Client::selectionChangedEvent(void) {
         Application::debug(DebugType::X11Cli, "{}", NS_FuncNameV);
-        auto ptr = const_cast<RFB::X11Client*>(this);
 
-        if(auto copy = static_cast<XCB::ModuleCopySelection*>(ptr->getExtension(XCB::Module::SELECTION_COPY))) {
+        if(auto copy = static_cast<XCB::ModuleCopySelection*>(getExtension(XCB::Module::SELECTION_COPY))) {
             copy->convertSelection(getAtom("TARGETS"), *this);
         }
     }
@@ -198,8 +195,6 @@ namespace LTSM {
         }
 
         if(extClipboardRemoteCaps()) {
-            // FIXME const
-            // auto ptr = const_cast<RFB::X11Clent*>(this);
             // co_await extClipboardSourceReadyAwait(atom);
         } else {
             // basic mode

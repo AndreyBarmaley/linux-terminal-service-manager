@@ -159,30 +159,30 @@ namespace LTSM {
         return res + 1;
     }
 
-    int RFB::EncodePacket::writePixel(const EncoderStream* st, uint32_t pixel) {
-        return writeRawPixel(st->clientFormat().convertFrom(st->serverFormat(), pixel),
-                             st->clientFormat().bytePerPixel(), st->clientIsBigEndian());
+    int RFB::EncodePacket::writePixel(EncoderStream& st, uint32_t pixel) {
+        return writeRawPixel(st.clientFormat().convertFrom(st.serverFormat(), pixel),
+                             st.clientFormat().bytePerPixel(), st.clientIsBigEndian());
     }
 
-    int RFB::EncodePacket::writeCPixel(const EncoderStream* st, uint32_t pixel) {
-        if(st->clientFormat().bitsPerPixel() != 32) {
+    int RFB::EncodePacket::writeCPixel(EncoderStream& st, uint32_t pixel) {
+        if(st.clientFormat().bitsPerPixel() != 32) {
             return writePixel(st, pixel);
         }
 
-        if(! st->serverFormat().compare(st->clientFormat(), true /* skip alpha */)) {
-            pixel = st->clientFormat().convertFrom(st->serverFormat(), pixel);
+        if(! st.serverFormat().compare(st.clientFormat(), true /* skip alpha */)) {
+            pixel = st.clientFormat().convertFrom(st.serverFormat(), pixel);
         }
 
         auto ptr = reinterpret_cast<const uint8_t*>(& pixel);
 #if (__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__)
 
-        if(! st->serverFormat().leastSignificant()) {
+        if(! st.serverFormat().leastSignificant()) {
             ptr++;
         }
 
 #else
 
-        if(st->serverFormat().leastSignificant()) {
+        if(st.serverFormat().leastSignificant()) {
             ptr++;
         }
 
@@ -191,7 +191,7 @@ namespace LTSM {
         return 3;
     }
 
-    int RFB::EncodePacket::writeRawRegionPixels(const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb) {
+    int RFB::EncodePacket::writeRawRegionPixels(EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb) {
         int ret = 0;
 	for(uint16_t py = 0; py < reg.height; ++py) {
             const uint8_t* pitch = fb.pitchData(reg.y + py);
@@ -205,7 +205,7 @@ namespace LTSM {
 	return ret;
     }
 
-    BinaryBuf RFB::EncodePacket::getRawRegionPixels(const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb) {
+    BinaryBuf RFB::EncodePacket::getRawRegionPixels(EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb) {
         EncodePacket sb(reg.width * reg.height * fb.bytePerPixel());
         sb.writeRawRegionPixels(st, reg, fb);
 	return sb.rawbuf();
@@ -266,7 +266,7 @@ namespace LTSM {
     }
 
     // EncodingRaw
-    RFB::FrameBufferPackets RFB::EncodingRaw::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingRaw::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -282,7 +282,7 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingRaw::writeRegionTo(const EncoderStream* st, const XCB::Point & top,
+    RFB::EncodingRet RFB::EncodingRaw::writeRegionTo(EncoderStream& st, const XCB::Point & top,
             const FrameBuffer & fb, XCB::Region reg) const {
         Application::debug(DebugType::Enc, "{}:  region: {}", NS_FuncNameV, reg);
 
@@ -295,7 +295,7 @@ namespace LTSM {
     }
 
     // EncodingRRE
-    RFB::FrameBufferPackets RFB::EncodingRRE::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingRRE::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -305,14 +305,14 @@ namespace LTSM {
         const XCB::Size bsz = isCoRRE() ? XCB::Size(64, 64) : XCB::Size(128, 128);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingRRE::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingRRE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -324,7 +324,7 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingRRE::writeRegionTo(const EncoderStream* st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
+    RFB::EncodingRet RFB::EncodingRRE::writeRegionTo(EncoderStream& st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
 
         // make encoder region packet
         EncodePacket sb(4096, false /* type v1 */);
@@ -379,7 +379,7 @@ namespace LTSM {
         return std::move(sb.rawbuf());
     }
 
-    void RFB::EncodingRRE::writeRectsTo(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingRRE::writeRectsTo(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
                                      int back, const std::list<XCB::RegionPixel> & rreList) const {
         // num sub rects
         sb.writeIntBE32(rreList.size());
@@ -410,7 +410,7 @@ namespace LTSM {
     }
 
     // EncodingHexTile
-    RFB::FrameBufferPackets RFB::EncodingHexTile::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingHexTile::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -420,14 +420,14 @@ namespace LTSM {
         const XCB::Size bsz(16, 16);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingHexTile::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingHexTile::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -439,7 +439,7 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingHexTile::writeRegionTo(const EncoderStream* st, const XCB::Point & top,
+    RFB::EncodingRet RFB::EncodingHexTile::writeRegionTo(EncoderStream& st, const XCB::Point & top,
             const FrameBuffer & fb, XCB::Region reg) const {
         // make encoder region packet
         EncodePacket sb(4096, false /* type v1 */);
@@ -508,7 +508,7 @@ namespace LTSM {
         return std::move(sb.rawbuf());
     }
 
-    void RFB::EncodingHexTile::writeRegionToColored(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingHexTile::writeRegionToColored(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
             int back, const std::list<XCB::RegionPixel> & rreList) const {
         // hextile flags
         sb.writeInt8(RFB::HEXTILE_BACKGROUND | RFB::HEXTILE_COLOURED | RFB::HEXTILE_SUBRECTS);
@@ -528,7 +528,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::EncodingHexTile::writeRegionToForeground(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingHexTile::writeRegionToForeground(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
             int back, const std::list<XCB::RegionPixel> & rreList) const {
         // hextile flags
         sb.writeInt8(RFB::HEXTILE_BACKGROUND | RFB::HEXTILE_FOREGROUND | RFB::HEXTILE_SUBRECTS);
@@ -548,14 +548,14 @@ namespace LTSM {
         }
     }
 
-    void RFB::EncodingHexTile::writeRegionToRaw(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb) const {
+    void RFB::EncodingHexTile::writeRegionToRaw(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb) const {
         // hextile flags
         sb.writeInt8(RFB::HEXTILE_RAW);
         sb.writeRawRegionPixels(st, reg, fb);
     }
 
     // EncodingTRLE
-    RFB::FrameBufferPackets RFB::EncodingTRLE::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingTRLE::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -565,14 +565,14 @@ namespace LTSM {
         const XCB::Point top(reg0.x, reg0.y);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingTRLE::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingTRLE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -584,7 +584,7 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingTRLE::writeRegionTo(const EncoderStream* st, const XCB::Point & top,
+    RFB::EncodingRet RFB::EncodingTRLE::writeRegionTo(EncoderStream& st, const XCB::Point & top,
             const FrameBuffer & fb, XCB::Region reg) const {
         // make encoder region packet
         EncodePacket sb(reg.width * reg.height * 8 / 3, false /* type v1 */);
@@ -652,7 +652,7 @@ namespace LTSM {
         return std::move(sb.rawbuf());
     }
 
-    void RFB::EncodingTRLE::writeRegionToPacked(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingTRLE::writeRegionToPacked(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
             const Tools::StreamBitsPack::Field & field, const PixelMapPalette & pal) const {
         // subencoding type: packed palette
         sb.writeInt8(pal.size());
@@ -689,7 +689,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::EncodingTRLE::writeRegionToPlain(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingTRLE::writeRegionToPlain(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
                                             const PixelLengthList & rle) const {
         // subencoding type: rle plain
         sb.writeInt8(128);
@@ -701,7 +701,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::EncodingTRLE::writeRegionToPalette(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb,
+    void RFB::EncodingTRLE::writeRegionToPalette(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb,
             const PixelMapPalette & pal, const PixelLengthList & rle) const {
         // subencoding type: rle palette
         sb.writeInt8(pal.size() + 128);
@@ -725,7 +725,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::EncodingTRLE::writeRegionToRaw(EncodePacket& sb, const EncoderStream* st, const XCB::Region & reg, const FrameBuffer & fb) const {
+    void RFB::EncodingTRLE::writeRegionToRaw(EncodePacket& sb, EncoderStream& st, const XCB::Region & reg, const FrameBuffer & fb) const {
         // subencoding type: raw
         sb.writeInt8(0);
 
@@ -742,7 +742,7 @@ namespace LTSM {
     }
 
     // EncodingZRLE
-    RFB::FrameBufferPackets RFB::EncodingZRLE::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingZRLE::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -752,14 +752,14 @@ namespace LTSM {
         const XCB::Point top(reg0.x, reg0.y);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingZRLE::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingZRLE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -790,7 +790,7 @@ namespace LTSM {
         zlib_ = std::make_unique<ZLib::DeflateBase>(zlevel);
     }
 
-    RFB::FrameBufferPackets RFB::EncodingZlib::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingZlib::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -807,13 +807,13 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingZlib::writeRegionTo(const EncoderStream* st, const XCB::Point & top,
+    RFB::EncodingRet RFB::EncodingZlib::writeRegionTo(EncoderStream& st, const XCB::Point & top,
             const FrameBuffer & fb, XCB::Region reg) const {
 
         BinaryBuf bb;
 
-	if(st->isDisplaySize(fb.region()) &&
-	    st->serverFormat() == st->clientFormat()) {
+	if(st.isDisplaySize(fb.region()) &&
+	    st.serverFormat() == st.clientFormat()) {
     	    bb = zlib_->deflateData(fb.span(), Z_SYNC_FLUSH);
 	} else {
             bb = EncodePacket::getRawRegionPixels(st, reg, fb);
@@ -860,7 +860,7 @@ namespace LTSM {
     }
 
     /// EncodingLZ4
-    RFB::FrameBufferPackets RFB::EncodingLZ4::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingLZ4::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -870,9 +870,9 @@ namespace LTSM {
         XCB::Size bsz;
         const size_t blocksz = 256 * 256;
 
-        if(st->isDisplaySize(fb.region())) {
-            bsz = 1 < st->encodingThreads() ?
-                  XCB::Size(fb.width(), fb.height() / st->encodingThreads()) :
+        if(st.isDisplaySize(fb.region())) {
+            bsz = 1 < st.encodingThreads() ?
+                  XCB::Size(fb.width(), fb.height() / st.encodingThreads()) :
                   fb.region().toSize();
         } else if(fb.width() * fb.height() < blocksz) {
             // one rect
@@ -886,14 +886,14 @@ namespace LTSM {
         const XCB::Point top(reg0.x, reg0.y);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingLZ4::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingLZ4::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -917,7 +917,7 @@ namespace LTSM {
         return ret;
     }
 
-    RFB::EncodingRet RFB::EncodingLZ4::writeRegionTo(const EncoderStream* st, const XCB::Point & top,
+    RFB::EncodingRet RFB::EncodingLZ4::writeRegionTo(EncoderStream& st, const XCB::Point & top,
             const FrameBuffer & fb, XCB::Region reg) const {
 
 
@@ -1007,7 +1007,7 @@ namespace LTSM {
         return fullscreenUpdate;
     }
 
-    RFB::FrameBufferPackets RFB::EncodingTJPG::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingTJPG::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -1017,9 +1017,9 @@ namespace LTSM {
         XCB::Size bsz;
         const size_t blocksz = 256 * 256;
 
-        if(st->isDisplaySize(fb.region())) {
-            bsz = 1 < st->encodingThreads() ?
-                  XCB::Size(fb.width(), fb.height() / st->encodingThreads()) :
+        if(st.isDisplaySize(fb.region())) {
+            bsz = 1 < st.encodingThreads() ?
+                  XCB::Size(fb.width(), fb.height() / st.encodingThreads()) :
                   fb.region().toSize();
         } else if(fb.width() * fb.height() < blocksz) {
             // one rect
@@ -1033,14 +1033,14 @@ namespace LTSM {
         const XCB::Point top(reg0.x, reg0.y);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingTJPG::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingTJPG::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -1052,7 +1052,7 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingTJPG::writeRegionTo(const EncoderStream* st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
+    RFB::EncodingRet RFB::EncodingTJPG::writeRegionTo(EncoderStream& st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
         std::unique_ptr<void, int(*)(void*)> jpeg{ tjInitCompress(), tjDestroy };
 
         if(! jpeg) {
@@ -1107,7 +1107,7 @@ namespace LTSM {
     }
 
     /// EncodingQOI
-    RFB::FrameBufferPackets RFB::EncodingQOI::getFrameBufferPackets(const EncoderStream* st, const FrameBuffer& fb) const {
+    RFB::FrameBufferPackets RFB::EncodingQOI::getFrameBufferPackets(EncoderStream& st, const FrameBuffer& fb) const {
         const XCB::Region & reg0 = fb.region();
 
         Application::debug(DebugType::Enc, "{}: type: {}, region: {}", NS_FuncNameV,
@@ -1117,9 +1117,9 @@ namespace LTSM {
         XCB::Size bsz;
         const size_t blocksz = 256 * 256;
 
-        if(st->isDisplaySize(fb.region())) {
-            bsz = 1 < st->encodingThreads() ?
-                  XCB::Size(fb.width(), fb.height() / st->encodingThreads()) :
+        if(st.isDisplaySize(fb.region())) {
+            bsz = 1 < st.encodingThreads() ?
+                  XCB::Size(fb.width(), fb.height() / st.encodingThreads()) :
                   fb.region().toSize();
         } else if(fb.width() * fb.height() < blocksz) {
             // one rect
@@ -1133,14 +1133,14 @@ namespace LTSM {
         const XCB::Point top(reg0.x, reg0.y);
         auto regions = reg0.divideBlocks(bsz);
 
-        auto runJob = std::bind(&EncodingQOI::writeRegionTo, this, st, top, std::cref(fb), std::placeholders::_1);
+        auto runJob = std::bind(&EncodingQOI::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st->postEncoderJob(std::move(runJob), reg - top));
+            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
         // and wait jobs
@@ -1152,10 +1152,10 @@ namespace LTSM {
         return packets;
     }
 
-    RFB::EncodingRet RFB::EncodingQOI::writeRegionTo(const EncoderStream* st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
+    RFB::EncodingRet RFB::EncodingQOI::writeRegionTo(EncoderStream& st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
 
         EncodePacket sb(reg.width * reg.height * 4 / 3, true /* type v2 */);
-        writeEncodeBGRx(fb, reg, st->clientFormat(), sb);
+        writeEncodeBGRx(fb, reg, st.clientFormat(), sb);
         sb.writeHeader(getType(), reg + top);
         sb.writeDataSize();
 
@@ -1272,10 +1272,10 @@ namespace LTSM {
     }
 
     /// EncodingQOI
-    RFB::EncodingRet RFB::EncodingZQOI::writeRegionTo(const EncoderStream* st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
+    RFB::EncodingRet RFB::EncodingZQOI::writeRegionTo(EncoderStream& st, const XCB::Point & top, const FrameBuffer & fb, XCB::Region reg) const {
 
         EncodePacket bb(reg.width * reg.height * 4 / 3);
-        writeEncodeBGRx(fb, reg, st->clientFormat(), bb);
+        writeEncodeBGRx(fb, reg, st.clientFormat(), bb);
 
         size_t lz4Len = LZ4_compressBound(bb.last());
         EncodePacket sb(lz4Len, true /* type v2 */);

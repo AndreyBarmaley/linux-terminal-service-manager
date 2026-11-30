@@ -173,7 +173,7 @@ namespace LTSM {
         */
     }
 
-    void Vnc2Image::postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) const {
+    void Vnc2Image::postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
         auto buf2 = func(buf1, reg, pitch, pf);
         assertm(buf2.size() == static_cast<size_t>(pitch) * reg.height, "invalid pitch");
         updateRawPixels(reg, std::move(buf2), pitch, pf);
@@ -197,7 +197,7 @@ namespace LTSM {
     void Vnc2Image::extClipboardRemoteTypes(uint16_t type) {
     }
 
-    void Vnc2Image::extClipboardSendBuf(std::vector<uint8_t>&&) const {
+    void Vnc2Image::extClipboardSendBuf(std::vector<uint8_t>&&) {
     }
 }
 

@@ -162,7 +162,7 @@ namespace LTSM {
         return type_;
     }
 
-    void RFB::DecodingRaw::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingRaw::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         const uint32_t pitch = reg.width * rend.clientFormat().bytePerPixel();
@@ -170,7 +170,7 @@ namespace LTSM {
         rend.updateRawPixels(reg, std::move(buf), pitch, rend.clientFormat());
     }
 
-    void RFB::DecodingRRE::updateRegionStream(const DecoderStream & st, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingRRE::updateRegionStream(const DecoderStream & st, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region {}", NS_FuncNameV, reg);
 
         auto subRects = st.recvIntBE32();
@@ -210,7 +210,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::DecodingHexTile::updateRegionStream(const DecoderStream & st, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingHexTile::updateRegionStream(const DecoderStream & st, DecoderRender & rend, const XCB::Region & reg) {
         if(16 < reg.width || 16 < reg.height) {
             Application::error("{}: invalid hextile region: {}", NS_FuncNameV, reg);
             throw rfb_error(NS_FuncNameS);
@@ -221,7 +221,7 @@ namespace LTSM {
         updateRegionStreamColors(st, rend, reg);
     }
 
-    void RFB::DecodingHexTile::updateRegionStreamColors(const DecoderStream & st, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingHexTile::updateRegionStreamColors(const DecoderStream & st, DecoderRender & rend, const XCB::Region & reg) {
         auto flag = st.recvInt8();
 
         Application::trace(DebugType::Enc, "{}: sub encoding mask: {:#04x}, sub region: {}",
@@ -301,7 +301,7 @@ namespace LTSM {
         }
     };
  
-    void RFB::DecodingTRLE::updateRegionStream(const DecoderStream & st, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingTRLE::updateRegionStream(const DecoderStream & st, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region {}", NS_FuncNameV, reg);
 
         const XCB::Size bsz(64, 64);
@@ -324,7 +324,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::DecodingTRLE::updateSubRegion(const DecoderStream & st, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingTRLE::updateSubRegion(const DecoderStream & st, DecoderRender & rend, const XCB::Region & reg) {
         auto type = st.recvInt8();
 
         Application::trace(DebugType::Enc, "{}: sub encoding type: {:#04x}, sub region: {}, zrle: {}",
@@ -470,7 +470,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::DecodingZlib::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingZlib::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         const uint32_t pitch = reg.width * rend.clientFormat().bytePerPixel();
@@ -482,7 +482,7 @@ namespace LTSM {
 
 #ifdef LTSM_DECODING_LZ4
     /// DecodingLZ4
-    void RFB::DecodingLZ4::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingLZ4::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         const uint32_t pitch = rend.serverFormat().bytePerPixel() * reg.width;
@@ -510,7 +510,7 @@ namespace LTSM {
 
 #ifdef LTSM_DECODING_TJPG
     /// DecodingTJPG
-    void RFB::DecodingTJPG::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingTJPG::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         const uint32_t pitch = reg.width * tjPixelSize[pixfmt];
@@ -550,7 +550,7 @@ namespace LTSM {
 #endif // LTSM_DECODING_TJPG
 
     /// DecodingQOI
-    void RFB::DecodingQOI::updateRegionBuf(std::vector<uint8_t> && buf, const DecoderRender & rend, const XCB::Region & reg) {
+    void RFB::DecodingQOI::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
         const uint32_t pitch = rend.serverFormat().bytePerPixel() * reg.width;

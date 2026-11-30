@@ -42,7 +42,7 @@ namespace LTSM {
             boost::asio::awaitable<clipboard_buf> extClipboardLocalDataAwait(uint16_t type) override;
             void extClipboardRemoteData(uint16_t type, std::vector<uint8_t>&&) override;
             void extClipboardRemoteTypes(uint16_t types) override;
-            void extClipboardSendBuf(std::vector<uint8_t>&&) const override;
+            void extClipboardSendBuf(std::vector<uint8_t>&&) override;
 
             void clientRecvCutTextEvent(std::vector<uint8_t> &&) override;
 

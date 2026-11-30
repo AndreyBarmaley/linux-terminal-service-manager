@@ -88,7 +88,7 @@ namespace LTSM {
             virtual void updateRawPixels(const XCB::Region &, std::vector<uint8_t>&& buf, uint32_t pitch, const PixelFormat &) const = 0;
 
             virtual XCB::Size clientSize(void) const = 0;
-            virtual void postDecoderJob(PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) const = 0;
+            virtual void postDecoderJob(PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) = 0;
             virtual void waitDecoderJobs(void) const {}
 
             virtual int clientPrefferedVideoEncoding(void) const {
@@ -107,8 +107,8 @@ namespace LTSM {
             DecodingBase(int v);
             virtual ~DecodingBase() = default;
 
-            virtual void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) { /* empty */ }
-            virtual void updateRegionStream(const DecoderStream &, const DecoderRender &, const XCB::Region &) { /* empty */ }
+            virtual void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) { /* empty */ }
+            virtual void updateRegionStream(const DecoderStream &, DecoderRender &, const XCB::Region &) { /* empty */ }
             virtual void resizedEvent(const XCB::Size &) { /* empty */ }
 
             int type(void) const;
@@ -117,7 +117,7 @@ namespace LTSM {
         /// DecodingRaw
         class DecodingRaw : public DecodingBase {
           public:
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             DecodingRaw() : DecodingBase(ENCODING_RAW) {}
         };
@@ -125,7 +125,7 @@ namespace LTSM {
         /// DecodingRRE
         class DecodingRRE : public DecodingBase {
           public:
-            void updateRegionStream(const DecoderStream &, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionStream(const DecoderStream &, DecoderRender &, const XCB::Region &) override;
 
             DecodingRRE(bool co = false) : DecodingBase(co ? ENCODING_CORRE : ENCODING_RRE) {}
 
@@ -140,10 +140,10 @@ namespace LTSM {
             int fgColor = -1;
 
           protected:
-            void updateRegionStreamColors(const DecoderStream &, const DecoderRender &, const XCB::Region &);
+            void updateRegionStreamColors(const DecoderStream &, DecoderRender &, const XCB::Region &);
 
           public:
-            void updateRegionStream(const DecoderStream &, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionStream(const DecoderStream &, DecoderRender &, const XCB::Region &) override;
 
             DecodingHexTile(bool zlib = false) : DecodingBase(zlib ? ENCODING_ZLIBHEX : ENCODING_HEXTILE) {}
 
@@ -157,10 +157,10 @@ namespace LTSM {
             std::unique_ptr<ZLib::InflateBase> zlib_;
 
           protected:
-            void updateSubRegion(const DecoderStream &, const DecoderRender &, const XCB::Region &);
+            void updateSubRegion(const DecoderStream &, DecoderRender &, const XCB::Region &);
 
           public:
-            void updateRegionStream(const DecoderStream &, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionStream(const DecoderStream &, DecoderRender &, const XCB::Region &) override;
 
             DecodingTRLE(bool zip = false) : DecodingBase(zip ? ENCODING_ZRLE : ENCODING_TRLE),
                 zlib_{std::make_unique<ZLib::InflateBase>()} {}
@@ -175,7 +175,7 @@ namespace LTSM {
             std::unique_ptr<ZLib::InflateBase> zlib_;
 
           public:
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             DecodingZlib() : DecodingBase(ENCODING_ZLIB),
                 zlib_{std::make_unique<ZLib::InflateBase>()} {}
@@ -189,7 +189,7 @@ namespace LTSM {
             std::vector<uint8_t> decodeLZ4(const std::vector<uint8_t> &, const XCB::Region &, uint32_t pitch, const PixelFormat &) const;
 
           public:
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             DecodingLZ4() : DecodingBase(ENCODING_LTSM_LZ4) {}
         };
@@ -206,7 +206,7 @@ namespace LTSM {
             std::vector<uint8_t> decodeJPG(const std::vector<uint8_t> &, const XCB::Region &, uint32_t pitch, const PixelFormat &) const;
 
           public:
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             DecodingTJPG() : DecodingBase(ENCODING_LTSM_TJPG) {}
         };
@@ -221,7 +221,7 @@ namespace LTSM {
             std::vector<uint8_t> decodeBGRx(const std::vector<uint8_t> &, const XCB::Region &, uint32_t pitch, const PixelFormat &) const;
 
           public:
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             DecodingQOI(bool lz4 = false) : DecodingBase(lz4 ? ENCODING_LTSM_ZQOI : ENCODING_LTSM_QOI) {}
 

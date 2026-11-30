@@ -140,7 +140,7 @@ namespace LTSM {
 
           public:
             void resizedEvent(const XCB::Size &) override;
-            FrameBufferPackets getFrameBufferPackets(const EncoderStream*, const FrameBuffer&) const override;
+            FrameBufferPackets getFrameBufferPackets(EncoderStream&, const FrameBuffer&) const override;
 
             explicit EncodingFFmpeg(int type = ENCODING_LTSM_H264);
             ~EncodingFFmpeg() = default;
@@ -178,7 +178,7 @@ namespace LTSM {
 
           public:
             void resizedEvent(const XCB::Size &) override;
-            void updateRegionBuf(std::vector<uint8_t> &&, const DecoderRender &, const XCB::Region &) override;
+            void updateRegionBuf(std::vector<uint8_t> &&, DecoderRender &, const XCB::Region &) override;
 
             explicit DecodingFFmpeg(int type = ENCODING_LTSM_H264, int fps = FPS);
             ~DecodingFFmpeg() = default;

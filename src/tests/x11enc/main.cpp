@@ -64,7 +64,7 @@ class FakeStream : public RFB::EncoderStream {
         return threads;
     }
 
-    std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) const override {
+    std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) override {
         std::promise<BinaryBuf> prom;
         auto ret = prom.get_future();
         if(1 < threads) {
@@ -111,7 +111,7 @@ struct EncodingTime {
         const FrameBuffer fb(p, reg, stream->serverFormat());
 
         auto tp = std::chrono::steady_clock::now();
-        for(auto& pkt: enc->getFrameBufferPackets(stream.get(), fb)) {
+        for(auto& pkt: enc->getFrameBufferPackets(*stream, fb)) {
             write += pkt.size();
         }
 

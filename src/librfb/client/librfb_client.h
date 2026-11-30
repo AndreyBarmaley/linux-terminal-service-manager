@@ -44,8 +44,8 @@ namespace LTSM {
             boost::asio::strand<boost::asio::any_io_executor> xcb_strand_;
             boost::asio::steady_timer incr_update_timer_;
 
-            mutable TransferChannel packets_channel_;
-            mutable std::atomic<int> packets_channel_jobs_{0};
+            TransferChannel packets_channel_;
+            std::atomic<int> packets_channel_jobs_{0};
 
             std::unique_ptr<AsyncStreamBase> stream_; /// socket layer
             std::unique_ptr<DecodingBase> decoder_;
@@ -80,15 +80,15 @@ namespace LTSM {
             boost::asio::awaitable<bool> authGssApiInitAwait(const SecurityInfo &);
 #endif
 
-            void sendPixelFormat(void) const;
-            void sendEncodings(const std::list<int> &) const;
-            void sendFrameBufferUpdate(bool incr) const;
-            void sendFrameBufferUpdate(const XCB::Region &, bool incr) const;
+            void sendPixelFormat(void);
+            void sendEncodings(const std::list<int> &);
+            void sendFrameBufferUpdate(bool incr);
+            void sendFrameBufferUpdate(const XCB::Region &, bool incr);
             void sendContinuousUpdates(bool enable, const XCB::Region&);
-            void sendSetDesktopSize(const XCB::Size &) const;
-            void sendCutText(std::span<const uint8_t>, bool ext) const;
-            void sendKeyEvent(bool pressed, uint32_t keysym, uint16_t scancode) const;
-            void sendPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) const;
+            void sendSetDesktopSize(const XCB::Size &);
+            void sendCutText(std::span<const uint8_t>, bool ext);
+            void sendKeyEvent(bool pressed, uint32_t keysym, uint16_t scancode);
+            void sendPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy);
 
             boost::asio::awaitable<void> rfbRequestIncrUpdate(void);
             boost::asio::awaitable<void> recvFBUpdateRegionAwait(void);
@@ -113,13 +113,13 @@ namespace LTSM {
             boost::asio::awaitable<void> rfbSendMessagesAwait(void);
             boost::asio::awaitable<void> sendQueueAwait(void);
 
-            void asyncSendBuf(BinaryBuf&&) const;
+            void asyncSendBuf(BinaryBuf&&);
 
-            void asyncSendBuf(std::span<const uint8_t> span) const {
+            void asyncSendBuf(std::span<const uint8_t> span) {
                 asyncSendBuf(BinaryBuf(span));
             }
 
-            void asyncSendBuf(std::span<const char> span) const {
+            void asyncSendBuf(std::span<const char> span) {
                 asyncSendBuf(BinaryBuf(span));
             }
 
@@ -140,7 +140,7 @@ namespace LTSM {
             bool isContinueUpdatesProcessed(void) const;
             bool isDecoderFFmpeg(void) const;
 
-            void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) const final;
+            void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) final;
 
             static std::list<int> supportedEncodings(bool extclip = false);
 

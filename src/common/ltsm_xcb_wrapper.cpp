@@ -1861,7 +1861,7 @@ namespace LTSM {
                 auto len = xcb_get_property_value_length(reply.get()) / sizeof(xcb_atom_t);
 
                 if(ptr) {
-                    const_cast<SelectionRecipient*>(recipient)->selectionReceiveTargets(ptr, ptr + len);
+                    recipient->selectionReceiveTargets(ptr, ptr + len);
                 } else {
                     Application::warning("{}: property empty", NS_FuncNameV);
                 }
@@ -1980,7 +1980,7 @@ namespace LTSM {
         }
     }
 
-    void XCB::ModuleCopySelection::convertSelection(xcb_atom_t target, const SelectionRecipient & rcpt) {
+    void XCB::ModuleCopySelection::convertSelection(xcb_atom_t target, SelectionRecipient & rcpt) {
         auto ptr = conn.lock();
 
         if(! ptr) {
@@ -3243,13 +3243,6 @@ namespace LTSM {
             Application::debug(DebugType::Xcb, "{}: xkb notify: {}, min keycode: {}, max keycode: {}, changed: {:#06x}, sequence: {}, timestamp: {}",
                                NS_FuncNameV, "map", mn->minKeyCode, mn->maxKeyCode, mn->changed, mn->sequence, mn->time);
 
-            /*
-                        if(auto setup = const_cast<xcb_setup_t*>(xcb_get_setup(_conn.get())))
-                        {
-                            setup->min_keycode = mn->minKeyCode;
-                            setup->max_keycode = mn->maxKeyCode;
-                        }
-            */
             _modXkb->resetMapState();
         } else if(isXkbNotify(ev, XCB_XKB_NEW_KEYBOARD_NOTIFY)) {
             auto kn = reinterpret_cast<xcb_xkb_new_keyboard_notify_event_t*>(ev.get());
@@ -3257,13 +3250,6 @@ namespace LTSM {
                                NS_FuncNameV, "new keyboard", kn->deviceID, kn->oldDeviceID, kn->minKeyCode, kn->maxKeyCode, kn->changed, kn->sequence, kn->time);
 
             if(kn->deviceID == _modXkb->devid && (kn->changed & XCB_XKB_NKN_DETAIL_KEYCODES)) {
-                /*
-                                if(auto setup = const_cast<xcb_setup_t*>(xcb_get_setup(_conn.get())))
-                                {
-                                    setup->min_keycode = kn->minKeyCode;
-                                    setup->max_keycode = kn->maxKeyCode;
-                                }
-                */
                 Application::debug(DebugType::Xcb, "{}: reset map, devid: {}", NS_FuncNameV, kn->deviceID);
                 _modXkb->resetMapState();
             }

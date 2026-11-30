@@ -232,7 +232,6 @@ namespace LTSM {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
             stop();
         }
-
         co_return;
     }
 
@@ -563,7 +562,7 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Server::extClipboardSendBuf(std::vector<uint8_t>&& buf) const {
+    void RFB::X11Server::extClipboardSendBuf(std::vector<uint8_t>&& buf) {
         sendCutText(std::move(buf), true);
     }
 
@@ -629,13 +628,11 @@ namespace LTSM {
         clipboard_ready_.cancel();
     }
 
-    void RFB::X11Server::selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) const {
+    void RFB::X11Server::selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) {
         // xcb context
         if(extClipboardRemoteCaps()) {
-            if(auto ptr = const_cast<RFB::X11Server*>(this)) {
-                ptr->clientClipboard_.swap(buf);
-                ptr->clipboard_ready_.cancel();
-            }
+            clientClipboard_.swap(buf);
+            clipboard_ready_.cancel();
         } else {
             sendCutText(std::move(buf), false /* ext mode */);
         }
@@ -664,9 +661,8 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Server::selectionChangedEvent(void) const {
-        auto ptr = const_cast<RFB::X11Server*>(this);
-        if(auto copy = static_cast<XCB::ModuleCopySelection*>(ptr->getExtension(XCB::Module::SELECTION_COPY))) {
+    void RFB::X11Server::selectionChangedEvent(void) {
+        if(auto copy = static_cast<XCB::ModuleCopySelection*>(getExtension(XCB::Module::SELECTION_COPY))) {
             copy->convertSelection(getAtom("TARGETS"), *this);
         }
     }
@@ -709,8 +705,6 @@ namespace LTSM {
         }
 
         if(extClipboardRemoteCaps()) {
-            // FIXME const
-            // auto ptr = const_cast<RFB::X11Server*>(this);
             // co_await extClipboardSourceReadyAwait(atom);
         } else {
             // basic mode

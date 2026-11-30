@@ -633,24 +633,24 @@ namespace LTSM {
             return id > ChannelTypeSystem && id < ChannelTypeReserved;
         }
 
-        bool sendSystemTransferFiles(std::forward_list<std::string>&&) const;
+        bool sendSystemTransferFiles(std::forward_list<std::string>&&);
 
         void sendSystemChannelOpen(CID, const Channel::UrlMode &, const Channel::Opts &);
         void sendSystemChannelClose(CID);
         void sendSystemChannelConnected(CID, int flags, int error);
         void sendSystemChannelError(CID, int code, const std::string &);
 
-        virtual void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) const = 0;
+        virtual void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) = 0;
 
-        void sendLtsmChannelData(CID cid, std::vector<uint8_t>&& buf) const {
+        void sendLtsmChannelData(CID cid, std::vector<uint8_t>&& buf) {
             return sendLtsmChannelDataPriv(cid, std::move(buf));
         }
 
-        void sendLtsmChannelData(CID cid, std::span<const uint8_t> span) const {
+        void sendLtsmChannelData(CID cid, std::span<const uint8_t> span) {
             return sendLtsmChannelDataPriv(cid, std::vector<uint8_t>{std::begin(span), std::end(span)});
         }
 
-        void sendLtsmChannelData(CID cid, const std::string& str) const {
+        void sendLtsmChannelData(CID cid, const std::string& str) {
             return sendLtsmChannelDataPriv(cid, std::vector<uint8_t>{std::begin(str), std::end(str)});
         }
 

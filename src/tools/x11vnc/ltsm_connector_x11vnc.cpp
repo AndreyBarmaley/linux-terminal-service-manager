@@ -166,7 +166,7 @@ namespace LTSM {
         return 1;
     }
 
-    std::future<BinaryBuf> Connector::X11VNC::postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) const {
+    std::future<BinaryBuf> Connector::X11VNC::postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) {
         std::promise<BinaryBuf> prom;
         auto ret = prom.get_future();
         try {

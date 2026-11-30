@@ -69,8 +69,8 @@ namespace LTSM {
             boost::asio::steady_timer timer_updates_;
             AsyncWait wait_fbupdate_;
 
-            mutable TransferChannel packets_channel_;
-            mutable std::atomic<int> packets_channel_jobs_{0};
+            TransferChannel packets_channel_;
+            std::atomic<int> packets_channel_jobs_{0};
 
             ClientEncodings clientEncodings_;
             std::string clientAuthName_;
@@ -128,16 +128,16 @@ namespace LTSM {
             boost::asio::awaitable<bool> authVenCryptInitAwait(const SecurityInfo &);
             boost::asio::awaitable<void> waitUpdateProcessAwait(void);
 
-            void sendColourMap(int first) const;
-            void sendBellEvent(void) const;
-            void sendCutText(std::span<const uint8_t>, bool ext) const;
+            void sendColourMap(int first);
+            void sendBellEvent(void);
+            void sendCutText(std::span<const uint8_t>, bool ext);
             void sendContinuousUpdates(bool enable);
-            void sendFrameBufferUpdate(const FrameBuffer &) const;
-            void sendEncodingDesktopResize(const DesktopResizeStatus&, const DesktopResizeError&, const XCB::Size&) const;
-            void sendEncodingRichCursor(const FrameBuffer & fb, const XCB::Point &) const;
-            void sendEncodingLtsmCursor(uint32_t, const XCB::Point &, const XCB::Size &, std::span<const uint8_t> pixels) const;
-            void sendEncodingLtsmSupported(void) const;
-            void sendEncodingLtsmData(std::span<const uint8_t>) const;
+            void sendFrameBufferUpdate(const FrameBuffer &);
+            void sendEncodingDesktopResize(const DesktopResizeStatus&, const DesktopResizeError&, const XCB::Size&);
+            void sendEncodingRichCursor(const FrameBuffer & fb, const XCB::Point &);
+            void sendEncodingLtsmCursor(uint32_t, const XCB::Point &, const XCB::Size &, std::span<const uint8_t> pixels);
+            void sendEncodingLtsmSupported(void);
+            void sendEncodingLtsmData(std::span<const uint8_t>);
 
             void sendUpdateScreen(const XCB::Region &);
             boost::asio::awaitable<void> sendQueueAwait(void);
@@ -157,13 +157,13 @@ namespace LTSM {
             boost::asio::awaitable<bool> serverSecurityInitAwait(int protover, const SecurityInfo &);
             boost::asio::awaitable<void> serverClientInitAwait(std::string_view, const XCB::Size & size, int depth, const PixelFormat &);
 
-            void asyncSendBuf(BinaryBuf&&) const;
+            void asyncSendBuf(BinaryBuf&&);
 
-            void asyncSendBuf(std::span<const uint8_t> span) const {
+            void asyncSendBuf(std::span<const uint8_t> span) {
                 asyncSendBuf(BinaryBuf(span));
             }
 
-            void asyncSendBuf(std::span<const char> span) const {
+            void asyncSendBuf(std::span<const char> span) {
                 asyncSendBuf(BinaryBuf(span));
             }
 
@@ -184,7 +184,7 @@ namespace LTSM {
             void asioStop(void);
             void serverSelectEncodings(void);
 
-            void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) const final;
+            void sendLtsmChannelDataPriv(CID, std::vector<uint8_t>&&) final;
 
             void clientDisconnectedEvent(int display);
             void displayResizeEvent(const XCB::Size &);

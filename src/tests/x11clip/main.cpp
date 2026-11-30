@@ -30,7 +30,7 @@ class X11ClipCopy : public X11Clip, public XCB::SelectionRecipient {
     std::filesystem::path file;
 
   protected:
-    void selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) const override {
+    void selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) override {
         auto name = getAtomName(atom);
         Application::info("{}: atom: `{}', size: {}", NS_FuncNameV, name.data(), buf.size());
 
@@ -49,7 +49,7 @@ class X11ClipCopy : public X11Clip, public XCB::SelectionRecipient {
         });
     }
 
-    void selectionChangedEvent(void) const override {
+    void selectionChangedEvent(void) override {
         Application::info("{}", NS_FuncNameV);
         copy->convertSelection(targets, *this);
     }

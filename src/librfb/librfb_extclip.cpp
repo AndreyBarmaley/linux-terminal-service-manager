@@ -271,7 +271,7 @@ namespace LTSM {
         throw rfb_error(NS_FuncNameS);
     }
 
-    asio::awaitable<void> RFB::ExtClip::recvExtClipboardPeekAwait(void) const {
+    asio::awaitable<void> RFB::ExtClip::recvExtClipboardPeekAwait(void) {
         Application::debug(DebugType::Clip, "{}", NS_FuncNameV);
         // The recipient should send a new notify message indicating which formats are available.
         // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding
@@ -399,7 +399,7 @@ namespace LTSM {
         localProvideTypes |= allowTypes;
     }
 
-    void RFB::ExtClip::sendExtClipboardPeek(void) const {
+    void RFB::ExtClip::sendExtClipboardPeek(void) {
         Application::debug(DebugType::Clip, "{}", NS_FuncNameV);
         // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding
         StreamBuf sb;
@@ -408,7 +408,7 @@ namespace LTSM {
         extClipboardSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ExtClip::sendExtClipboardNotify(uint16_t types) const {
+    void RFB::ExtClip::sendExtClipboardNotify(uint16_t types) {
         // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding
         Application::debug(DebugType::Clip, "{}: types: {:#06x}", NS_FuncNameV, types);
 

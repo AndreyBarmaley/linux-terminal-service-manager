@@ -90,9 +90,9 @@ namespace LTSM {
             std::vector<uint8_t> selectionSourceData(xcb_atom_t, size_t offset, uint32_t length) const override;
 
             // selection recipient
-            void selectionReceiveData(xcb_atom_t, std::vector<uint8_t>&&) const override;
+            void selectionReceiveData(xcb_atom_t, std::vector<uint8_t>&&) override;
             void selectionReceiveTargets(const xcb_atom_t* beg, const xcb_atom_t* end) override;
-            void selectionChangedEvent(void) const override;
+            void selectionChangedEvent(void) override;
 
             // encoder stream
             bool isDisplaySize(const XCB::Size&) const override;
@@ -108,7 +108,7 @@ namespace LTSM {
             void extClipboardRemoteData(uint16_t type, std::vector<uint8_t>&&) override;
             void extClipboardRemoteTypes(uint16_t types) override;
             boost::asio::awaitable<bool> extClipboardSourceReadyAwait(xcb_atom_t atom);
-            void extClipboardSendBuf(std::vector<uint8_t>&&) const override;
+            void extClipboardSendBuf(std::vector<uint8_t>&&) override;
 
             XCB::Region getClientRegion(void) const;
             XCB::Region joinAllDamages(void);

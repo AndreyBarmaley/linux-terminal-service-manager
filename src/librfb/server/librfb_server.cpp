@@ -682,7 +682,7 @@ namespace LTSM {
         co_return;
     }
 
-    void RFB::ServerEncoder::asyncSendBuf(BinaryBuf&& buf) const {
+    void RFB::ServerEncoder::asyncSendBuf(BinaryBuf&& buf) {
         if(! packets_channel_.is_open()) {
             Application::warning("{}: transfer channel invalid", NS_FuncNameV);
             return;
@@ -1096,7 +1096,7 @@ namespace LTSM {
         Application::warning("{}: display: {}", NS_FuncNameV, display);
     }
 
-    void RFB::ServerEncoder::sendColourMap(int first) const {
+    void RFB::ServerEncoder::sendColourMap(int first) {
         Application::info("{}: first: {}, colour map length: {}", NS_FuncNameV, first, colourMap.size());
 
         StreamBuf sb(6 + colourMap.size() * 6);
@@ -1117,14 +1117,14 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ServerEncoder::sendBellEvent(void) const {
+    void RFB::ServerEncoder::sendBellEvent(void) {
         Application::info("{}: process", NS_FuncNameV);
         // RFB: 6.5.3
         const uint8_t cmd = RFB::SERVER_BELL;
         asyncSendBuf(std::span{&cmd, sizeof(cmd)});
     }
 
-    void RFB::ServerEncoder::sendCutText(std::span<const uint8_t> buf, bool ext) const {
+    void RFB::ServerEncoder::sendCutText(std::span<const uint8_t> buf, bool ext) {
         StreamBuf sb(8);
 
         // RFB: 6.5.4
@@ -1164,11 +1164,11 @@ namespace LTSM {
         });
     }
 
-    void RFB::ServerEncoder::sendFrameBufferUpdate(const FrameBuffer & fb) const {
+    void RFB::ServerEncoder::sendFrameBufferUpdate(const FrameBuffer & fb) {
         auto & reg = fb.region();
         Application::debug(DebugType::Rfb, "{}: region: {}", NS_FuncNameV, reg);
 
-        auto packets = encoder_->getFrameBufferPackets(this, fb);
+        auto packets = encoder_->getFrameBufferPackets(*this, fb);
 
         // add header
         uint8_t header[] = {0, 0, 0, 0};
@@ -1310,7 +1310,7 @@ namespace LTSM {
 
     /* pseudo encodings DesktopSize/Extended */
     void RFB::ServerEncoder::sendEncodingDesktopResize(const DesktopResizeStatus& status,
-            const DesktopResizeError& error, const XCB::Size& desktopSize) const {
+            const DesktopResizeError& error, const XCB::Size& desktopSize) {
         int statusCode = desktopResizeStatusCode(status);
         int errorCode = desktopResizeErrorCode(error);
         Application::info("{}: status: {}, error: {}, size: {}",
@@ -1353,7 +1353,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ServerEncoder::sendEncodingRichCursor(const FrameBuffer & fb, const XCB::Point & hot) const {
+    void RFB::ServerEncoder::sendEncodingRichCursor(const FrameBuffer & fb, const XCB::Point & hot) {
         auto & reg = fb.region();
         Application::debug(DebugType::Rfb, "{}: region: {}, hot: {}",
                            NS_FuncNameV, reg, hot);
@@ -1410,7 +1410,7 @@ namespace LTSM {
         asyncSendBuf(bitmaskBuf);
     }
 
-    void RFB::ServerEncoder::sendEncodingLtsmCursor(uint32_t id, const XCB::Point & hot, const XCB::Size & cur, std::span<const uint8_t> pixels) const {
+    void RFB::ServerEncoder::sendEncodingLtsmCursor(uint32_t id, const XCB::Point & hot, const XCB::Size & cur, std::span<const uint8_t> pixels) {
         Application::debug(DebugType::Rfb, "{}: size: {}, hot: {}", NS_FuncNameV, cur, hot);
 
         StreamBuf sb(24 + pixels.size() / 3);
@@ -1449,7 +1449,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ServerEncoder::sendEncodingLtsmSupported(void) const {
+    void RFB::ServerEncoder::sendEncodingLtsmSupported(void) {
         Application::debug(DebugType::Rfb, "{}", NS_FuncNameV);
 
         StreamBuf sb(24);
@@ -1469,7 +1469,7 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ServerEncoder::sendEncodingLtsmData(std::span<const uint8_t> buf) const {
+    void RFB::ServerEncoder::sendEncodingLtsmData(std::span<const uint8_t> buf) {
 
         Application::debug(DebugType::Rfb, "{}: data size: {}", NS_FuncNameV, buf.size());
 
@@ -1513,7 +1513,7 @@ namespace LTSM {
         return false;
     }
 
-    void RFB::ServerEncoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) const {
+    void RFB::ServerEncoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) {
         if(! clientLtsmSupported) {
             return;
         }

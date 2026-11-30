@@ -477,9 +477,9 @@ namespace LTSM {
         /// SelectionRecipient interface
         class SelectionRecipient {
           public:
-            virtual void selectionReceiveData(xcb_atom_t, std::vector<uint8_t>&&) const = 0;
+            virtual void selectionReceiveData(xcb_atom_t, std::vector<uint8_t>&&) = 0;
             virtual void selectionReceiveTargets(const xcb_atom_t* beg, const xcb_atom_t* end) = 0;
-            virtual void selectionChangedEvent(void) const = 0;
+            virtual void selectionChangedEvent(void) = 0;
 
             SelectionRecipient() = default;
             virtual ~SelectionRecipient() = default;
@@ -495,7 +495,7 @@ namespace LTSM {
         };
 
         class ModuleCopySelection : public ModuleExtension {
-            const SelectionRecipient* recipient = nullptr;
+            SelectionRecipient* recipient = nullptr;
 
             // incr source
             std::unique_ptr<WindowSource> sourceIncr;
@@ -526,7 +526,7 @@ namespace LTSM {
             ModuleCopySelection(const ConnectionShared &, const xcb_screen_t &, xcb_atom_t = XCB_ATOM_NONE /* default: CLIPBOARD */);
             ~ModuleCopySelection();
 
-            void convertSelection(xcb_atom_t target, const SelectionRecipient &);
+            void convertSelection(xcb_atom_t target, SelectionRecipient &);
 
             void propertyNotifyEvent(const xcb_property_notify_event_t*);
 

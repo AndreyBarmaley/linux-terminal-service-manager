@@ -127,7 +127,7 @@ namespace LTSM::Connector {
         int start(void) final;
 
         uint16_t encodingThreads(void) const override;
-        std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb &&, XCB::Region) const override;
+        std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb &&, XCB::Region) override;
     };
 }
 

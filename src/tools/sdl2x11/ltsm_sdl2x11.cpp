@@ -81,7 +81,7 @@ namespace LTSM {
         void xcbXkbGroupChangedEvent(int group) override {
         }
 
-        void selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) const override {
+        void selectionReceiveData(xcb_atom_t atom, std::vector<uint8_t>&& buf) override {
             if(buf.back() != 0) {
                 buf.push_back(0);
             }
@@ -91,9 +91,7 @@ namespace LTSM {
         void selectionReceiveTargets(const xcb_atom_t* beg, const xcb_atom_t* end) override {
             auto targets = selectionSourceTargets();
 
-            auto ptr = const_cast<SDL2X11*>(this);
-
-            if(auto copy = static_cast<XCB::ModuleCopySelection*>(ptr->getExtension(XCB::Module::SELECTION_COPY))) {
+            if(auto copy = static_cast<XCB::ModuleCopySelection*>(getExtension(XCB::Module::SELECTION_COPY))) {
                 std::for_each(beg, end, [&](auto & atom) {
                     if(std::ranges::any_of(targets, [&](auto & trgt) { return atom == trgt; })) {
                         return copy->convertSelection(atom, *this);
@@ -102,10 +100,8 @@ namespace LTSM {
             }
         }
 
-        void selectionChangedEvent(void) const override {
-            auto ptr = const_cast<SDL2X11*>(this);
-
-            if(auto copy = static_cast<XCB::ModuleCopySelection*>(ptr->getExtension(XCB::Module::SELECTION_COPY))) {
+        void selectionChangedEvent(void) override {
+            if(auto copy = static_cast<XCB::ModuleCopySelection*>(getExtension(XCB::Module::SELECTION_COPY))) {
                 auto targets = getAtom("TARGETS");
                 copy->convertSelection(targets, *this);
             }
