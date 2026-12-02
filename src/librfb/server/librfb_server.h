@@ -82,6 +82,8 @@ namespace LTSM {
             PixelFormat clientPf;
             ColorMap colourMap;
 
+            uint32_t fb_packet_size_ = 256 * 1024;
+
             bool clientLtsmSupported = false;
             bool clientLtsmKeyboard = false;
             bool clientVideoSupported = false;

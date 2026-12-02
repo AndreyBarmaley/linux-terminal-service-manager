@@ -25,7 +25,6 @@
 #define _LIBRFB_ENCODINGS_
 
 #include <list>
-#include <mutex>
 #include <forward_list>
 
 #include "ltsm_zlib.h"
@@ -42,6 +41,10 @@ namespace LTSM {
         class EncodePacket : public StreamBuf {
             const bool type_v2_ = false;
 
+          protected:
+            uint32_t dataOffset(void) const;
+            uint32_t lengthOffset(void) const;
+
           public:
             // compat StreamBuf
             explicit EncodePacket(uint32_t rez) : StreamBuf(rez) {}
@@ -51,7 +54,9 @@ namespace LTSM {
 
             void writeHeader(uint32_t type, const XCB::Region &);
             void writeData(std::span<const uint8_t>);
-            void writeDataSize(uint32_t len = 0);
+            void closePacketV2(uint32_t len = 0);
+
+            static BinaryBuf deflate32(ZLib::DeflateBase&, const BinaryBuf&);
 
             int writePixel(EncoderStream&, uint32_t pixel);
             int writeCPixel(EncoderStream&, uint32_t pixel);
@@ -69,7 +74,7 @@ namespace LTSM {
         using EncodingRet = BinaryBuf;
         using PostEncoderJobCb = std::function<EncodingRet(XCB::Region)>;
         using PostEncoderJobRet = std::future<EncodingRet>;
-        using FrameBufferPackets = std::vector<BinaryBuf>;
+        using FrameBufferPackets = std::vector<PostEncoderJobRet>;
 
         /// EncoderStream
         class EncoderStream {
@@ -87,7 +92,6 @@ namespace LTSM {
         class EncodingBase {
           protected:
             const int type_ = 0;
-            mutable std::list<PostEncoderJobRet> jobs_;
         
             static std::list<XCB::RegionPixel> rreProcessing(const XCB::Region &, const FrameBuffer &, uint32_t skipPixel);
 

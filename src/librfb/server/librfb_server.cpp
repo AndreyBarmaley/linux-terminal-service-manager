@@ -1125,7 +1125,7 @@ namespace LTSM {
     }
 
     void RFB::ServerEncoder::sendCutText(std::span<const uint8_t> buf, bool ext) {
-        StreamBuf sb(8);
+        StreamBuf sb(8 + buf.size());
 
         // RFB: 6.5.4
         sb.writeInt8(RFB::SERVER_CUT_TEXT).
@@ -1149,8 +1149,8 @@ namespace LTSM {
             sb.writeIntBE32(buf.size());
         }
 
+        sb.write(buf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        asyncSendBuf(buf);
     }
 
     void RFB::ServerEncoder::sendContinuousUpdates(bool enable) {
@@ -1169,22 +1169,22 @@ namespace LTSM {
         Application::debug(DebugType::Rfb, "{}: region: {}", NS_FuncNameV, reg);
 
         auto packets = encoder_->getFrameBufferPackets(*this, fb);
+        StreamBuf sb(fb_packet_size_);
 
-        // add header
-        uint8_t header[] = {0, 0, 0, 0};
-        // RFB: 6.5.1
-        header[0] = RFB::SERVER_FB_UPDATE;
-        // padding
-        header[1] = 0;
-        // regions: be16
-        endian::store_big_u16(std::addressof(header[2]), packets.size());
+        // add header, RFB: 6.5.1
+        sb.writeInt8(RFB::SERVER_FB_UPDATE);
+        sb.writeInt8(0);
+        sb.writeIntBE16(packets.size());
 
-        // send header
-        asyncSendBuf(std::span{header, sizeof(header)});
-
-        for(const auto & pkt: packets) {
-            asyncSendBuf(std::move(pkt));
+        for(auto & pkt: packets) {
+            sb.write(pkt.get());
         }
+
+        if(fb_packet_size_ < sb.rawbuf().size()) {
+            fb_packet_size_ = sb.rawbuf().size();
+        }
+
+        asyncSendBuf(std::move(sb.rawbuf()));
     }
 
     std::string RFB::ServerEncoder::serverEncryptionInfo(void) const {
@@ -1405,9 +1405,8 @@ namespace LTSM {
             throw rfb_error(NS_FuncNameS);
         }
 
+        sb.write(bitmaskBuf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        // part2: send bitmask buf
-        asyncSendBuf(bitmaskBuf);
     }
 
     void RFB::ServerEncoder::sendEncodingLtsmCursor(uint32_t id, const XCB::Point & hot, const XCB::Size & cur, std::span<const uint8_t> pixels) {
@@ -1473,7 +1472,7 @@ namespace LTSM {
 
         Application::debug(DebugType::Rfb, "{}: data size: {}", NS_FuncNameV, buf.size());
 
-        StreamBuf sb(24);
+        StreamBuf sb(24 + buf.size());
         sb.writeInt8(RFB::SERVER_FB_UPDATE).
     	    // padding
     	    writeInt8(0).
@@ -1488,8 +1487,8 @@ namespace LTSM {
     	    writeIntBE32(1).
     	    writeIntBE32(buf.size());
 
+        sb.write(buf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        asyncSendBuf(buf);
     }
 
     bool RFB::ServerEncoder::isClientLtsmSupported(void) const {
@@ -1526,7 +1525,7 @@ namespace LTSM {
         }
 
         assert(0xFFFF >= buf.size());
-        StreamBuf sb(5);
+        StreamBuf sb(5 + buf.size());
 
         sb.writeInt8(RFB::PROTOCOL_LTSM).
     	    // version
@@ -1542,8 +1541,8 @@ namespace LTSM {
                            NS_FuncNameV, channel, buf.size(), str);
         }
 
+        sb.write(buf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        asyncSendBuf(std::move(buf));
 
         ChannelBase::sendChannelDataSuccess(channel, buf.size());
     }

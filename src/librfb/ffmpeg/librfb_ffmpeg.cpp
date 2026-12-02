@@ -311,6 +311,18 @@ namespace LTSM {
         }
 
         FrameBufferPackets packets;
+        packets.reserve(16);
+
+        auto ffmpegEncodeJob = [this,&fb](std::span<const uint8_t> packet) {
+            EncodePacket sb(packet.size(), true /* type v2 */);
+            sb.writeHeader(getType(), fb.region());
+            sb.writeData(packet);
+            sb.closePacketV2(packet.size());
+
+            std::promise<EncodingRet> p;
+            p.set_value(std::move(sb.rawbuf()));
+            return p.get_future();
+        };
 
         while(ret >= 0) {
             ret = avcodec_receive_packet(avcctx.get(), packet.get());
@@ -323,13 +335,15 @@ namespace LTSM {
             }
 
             Application::trace(DebugType::Enc, "{}: packet size: {}", NS_FuncNameV, packet->size);
-            
-            EncodePacket sb(packet->size, true /* type v2 */);
+
+/*
+            EncodePacket sb(packet->size, true);
             sb.writeHeader(getType(), fb.region());
             sb.writeData(std::span{packet->data, static_cast<size_t>(packet->size)});
-            sb.writeDataSize(packet->size);
-
-            packets.emplace_back(std::move(sb.rawbuf()));
+            sb.closePacketV2(packet->size);
+*/
+            const auto span = std::span{packet->data, static_cast<size_t>(packet->size)};
+            packets.emplace_back(ffmpegEncodeJob(span));
             av_packet_unref(packet.get());
         }
 

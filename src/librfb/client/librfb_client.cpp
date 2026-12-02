@@ -845,7 +845,7 @@ namespace LTSM {
     }
 
     void RFB::ClientDecoder::sendCutText(std::span<const uint8_t> buf, bool ext) {
-        StreamBuf sb(8);
+        StreamBuf sb(8 + buf.size());
 
         sb.writeInt8(RFB::CLIENT_CUT_TEXT).
             // padding
@@ -866,14 +866,14 @@ namespace LTSM {
             sb.writeIntBE32(buf.size());
         }
 
+        sb.write(buf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        asyncSendBuf(buf);
     }
 
     void RFB::ClientDecoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) {
         Application::debug(DebugType::Channels, "{}: id: {}, data size: {}", NS_FuncNameV, channel, buf.size());
 
-        StreamBuf sb(5);
+        StreamBuf sb(5 + buf.size());
 
         sb.writeInt8(RFB::PROTOCOL_LTSM).
             // version
@@ -889,8 +889,8 @@ namespace LTSM {
                            NS_FuncNameV, channel, buf.size(), str);
         }
 
+        sb.write(buf);
         asyncSendBuf(std::move(sb.rawbuf()));
-        asyncSendBuf(buf);
 
         ChannelBase::sendChannelDataSuccess(channel, buf.size());
     }

@@ -42,12 +42,11 @@ using namespace std::chrono_literals;
 using namespace boost;
 
 namespace LTSM {
-    const int HEADER_REGION_SIZE = 12;
+    constexpr uint32_t HEADER_REGION_SIZE = 12;
 
     // EncodePacket
     RFB::EncodePacket::EncodePacket(uint32_t rez, bool t2)
         : StreamBuf(HEADER_REGION_SIZE + sizeof(uint32_t) + rez), type_v2_{t2} {
-
         if(type_v2_) {
             // v2 format: <header><uint32><data>
             writeZero(HEADER_REGION_SIZE + sizeof(uint32_t));
@@ -55,6 +54,18 @@ namespace LTSM {
             // v1 format: <header><data>
             writeZero(HEADER_REGION_SIZE);
         }
+    }
+
+    uint32_t RFB::EncodePacket::dataOffset(void) const {
+        // v2 format: <header><uint32><data>
+        // v1 format: <header><data>
+        return type_v2_ ?
+            HEADER_REGION_SIZE + sizeof(uint32_t) : HEADER_REGION_SIZE;
+    }
+
+    uint32_t RFB::EncodePacket::lengthOffset(void) const {
+        assert(type_v2_);
+        return HEADER_REGION_SIZE;
     }
 
     void RFB::EncodePacket::writeHeader(uint32_t type, const XCB::Region & reg) {
@@ -78,35 +89,48 @@ namespace LTSM {
 
     std::span<uint8_t> RFB::EncodePacket::encodeData(void) {
         auto span = std::span{ rawbuf() };
-        const uint32_t data_off = type_v2_ ? HEADER_REGION_SIZE + sizeof(uint32_t) : HEADER_REGION_SIZE;
+        const uint32_t data_off = dataOffset();
         assert(last() >= data_off);
         return span.subspan(data_off);
     }
 
     void RFB::EncodePacket::writeData(std::span<const uint8_t> buf) {
-        const uint32_t data_off = type_v2_ ? HEADER_REGION_SIZE + sizeof(uint32_t) : HEADER_REGION_SIZE;
+        const uint32_t data_off = dataOffset();
         assert(last() >= data_off);
         rawbuf().resize(data_off);
         write(buf);
     }
 
-    void RFB::EncodePacket::writeDataSize(uint32_t len) {
+    BinaryBuf RFB::EncodePacket::deflate32(ZLib::DeflateBase& zlib, const BinaryBuf& buf) {
+        // v1 format: <header><data>
+        const auto span = std::span(buf.data(), buf.size());
+        const auto header = span.subspan(0, HEADER_REGION_SIZE);
+        const auto data = span.subspan(HEADER_REGION_SIZE);
+        // zlib format: <header><len32><zlib>
+        StreamBuf sb(header.size() + sizeof(uint32_t) + zlib.deflateBound(data.size()));
+        sb.write(header);
+        auto zip = zlib.deflateData(data, Z_SYNC_FLUSH);
+        sb.writeIntBE32(zip.size());
+        sb.write(zip);
+        return std::move(sb.rawbuf());
+    }
+
+    void RFB::EncodePacket::closePacketV2(uint32_t len) {
         if(!type_v2_) {
             return;
         }
 
-        const uint32_t data_off = HEADER_REGION_SIZE + sizeof(uint32_t);
+        const uint32_t data_off = dataOffset();
 
         if(len) {
             assert(last() >= (data_off + len));
-            auto ptr = rawbuf().data() + HEADER_REGION_SIZE;
+            auto ptr = rawbuf().data() + lengthOffset();
             endian::store_big_u32(ptr, len);
             rawbuf().resize(data_off + len);
         } else {
             assert(last() >= data_off);
             const uint32_t data_sz = last() - data_off;
-
-            auto ptr = rawbuf().data() + HEADER_REGION_SIZE;
+            auto ptr = rawbuf().data() + lengthOffset();
             endian::store_big_u32(ptr, data_sz);
         }
     }
@@ -273,11 +297,11 @@ namespace LTSM {
                            getTypeName(), reg0);
 
         const XCB::Point top(reg0.x, reg0.y);
-        // single thread: stream spec
-        auto buf = writeRegionTo(st, top, fb, reg0 - top);
 
-        RFB::FrameBufferPackets packets;
-        packets.emplace_back(std::move(buf));
+        auto runJob = std::bind(&EncodingRaw::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
+
+        FrameBufferPackets packets;
+        packets.emplace_back(st.postEncoderJob(std::move(runJob), reg0));
 
         return packets;
     }
@@ -306,21 +330,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingRRE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -421,21 +438,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingHexTile::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -566,21 +576,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingTRLE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -753,31 +756,20 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingZRLE::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
+        auto zrleEncodeJob = [zlib=zlib_.get()](PostEncoderJobRet job) {
+            std::promise<EncodingRet> p;
+            p.set_value(EncodePacket::deflate32(*zlib, job.get()));
+            return p.get_future();
+        };
+
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(zrleEncodeJob(st.postEncoderJob(std::move(runJob), reg - top)));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            auto trle = job.get();
-            // skipped header (12 bytes)
-            auto header = std::span(trle.data(), HEADER_REGION_SIZE);
-            StreamBuf sb(HEADER_REGION_SIZE + zlib_->deflateBound(trle.size()));
-            // make encoder region packet
-            sb.write(header);
-            auto zip = zlib_->deflateData(std::span(trle).subspan(HEADER_REGION_SIZE), Z_SYNC_FLUSH);
-            sb.writeIntBE32(zip.size());
-            sb.write(zip);
-
-            packets.emplace_back(std::move(sb.rawbuf()));
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -797,12 +789,10 @@ namespace LTSM {
                            getTypeName(), reg0);
 
         const XCB::Point top(reg0.x, reg0.y);
-
-        // single thread: zlib stream spec
-        auto buf = writeRegionTo(st, top, fb, reg0 - top);
+        auto runJob = std::bind(&EncodingZlib::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
 
         FrameBufferPackets packets;
-        packets.emplace_back(std::move(buf));
+        packets.emplace_back(st.postEncoderJob(std::move(runJob), reg0));
 
         return packets;
     }
@@ -824,7 +814,7 @@ namespace LTSM {
         EncodePacket sb(bb.size(), true /* type v2 */);
         sb.writeHeader(getType(), reg + top);
         sb.writeData(bb);
-        sb.writeDataSize(bb.size());
+        sb.closePacketV2(bb.size());
 
         return std::move(sb.rawbuf());
     }
@@ -887,21 +877,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingLZ4::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -941,7 +924,7 @@ namespace LTSM {
         lz4Len = lz4CompressFastTo(buf, sb.encodeData());
 
         sb.writeHeader(getType(), reg);
-        sb.writeDataSize(lz4Len);
+        sb.closePacketV2(lz4Len);
 
         return std::move(sb.rawbuf());
     }
@@ -1034,21 +1017,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingTJPG::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -1101,7 +1077,7 @@ namespace LTSM {
         }
 
         sb.writeHeader(getType(), reg + top);
-        sb.writeDataSize(jpegSize);
+        sb.closePacketV2(jpegSize);
 
         return std::move(sb.rawbuf());
     }
@@ -1134,21 +1110,14 @@ namespace LTSM {
         auto regions = reg0.divideBlocks(bsz);
 
         auto runJob = std::bind(&EncodingQOI::writeRegionTo, this, std::ref(st), top, std::cref(fb), std::placeholders::_1);
-
         FrameBufferPackets packets;
         packets.reserve(regions.size());
 
         // move job to thread pool
         for(auto & reg : regions) {
-            jobs_.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
+            packets.emplace_back(st.postEncoderJob(std::move(runJob), reg - top));
         }
 
-        // and wait jobs
-        for(auto & job : jobs_) {
-            packets.emplace_back(job.get());
-        }
-
-        jobs_.clear();
         return packets;
     }
 
@@ -1157,7 +1126,7 @@ namespace LTSM {
         EncodePacket sb(reg.width * reg.height * 4 / 3, true /* type v2 */);
         writeEncodeBGRx(fb, reg, st.clientFormat(), sb);
         sb.writeHeader(getType(), reg + top);
-        sb.writeDataSize();
+        sb.closePacketV2();
 
         return std::move(sb.rawbuf());
     }
@@ -1284,7 +1253,7 @@ namespace LTSM {
         lz4Len = lz4CompressFastTo(bb.rawbuf(), sb.encodeData());
 
         sb.writeHeader(getType(), reg + top);
-        sb.writeDataSize(lz4Len);
+        sb.closePacketV2(lz4Len);
 
         return std::move(sb.rawbuf());
     }
