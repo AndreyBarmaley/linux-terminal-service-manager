@@ -111,8 +111,8 @@ struct EncodingTime {
         const FrameBuffer fb(p, reg, stream->serverFormat());
 
         auto tp = std::chrono::steady_clock::now();
-        for(auto& pkt: enc->getFrameBufferPackets(*stream, fb)) {
-            write += pkt.size();
+        for(auto& job: enc->getFrameBufferPackets(*stream, fb)) {
+            write += job.get().size();
         }
 
         auto dt = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tp);

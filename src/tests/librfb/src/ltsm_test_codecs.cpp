@@ -192,11 +192,12 @@ TYPED_TEST(CodecTypedTest1, LoopbackEncodeDecode) {
     TestDecoderRender testDecoder(dstFb);
 
     // encoder process
-    RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
+    RFB::FrameBufferPackets jobs;
+    ASSERT_NO_THROW(jobs = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
-    ASSERT_EQ(packets.size(), 1);
-    StreamBufRef sb(packets.back().data(), packets.back().size());
+    ASSERT_EQ(jobs.size(), 1);
+    auto packet = jobs.back().get();
+    StreamBufRef sb(packet.data(), packet.size());
 
     // unpack header(region16,type32,length32,data)
     const int16_t rx = sb.readIntBE16();
@@ -256,12 +257,13 @@ TYPED_TEST(CodecTypedTest2, LoopbackEncodeDecode) {
     TestDecoderRender testDecoder(dstFb);
 
     // encoder process
-    RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
+    RFB::FrameBufferPackets jobs;
+    ASSERT_NO_THROW(jobs = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
-    ASSERT_TRUE(! packets.empty());
+    ASSERT_TRUE(! jobs.empty());
 
-    for(auto& buf: packets) {
+    for(auto& job: jobs) {
+        auto buf = job.get();
         StreamBufRef sb(buf.data(), buf.size());
 
         // unpack header(region16,type32,data)
@@ -317,11 +319,12 @@ TYPED_TEST(CodecTypedTest3, LoopbackEncodeDecode) {
     TestDecoderRender testDecoder(dstFb);
 
     // encoder process
-    RFB::FrameBufferPackets packets;
-    ASSERT_NO_THROW(packets = encoder->getFrameBufferPackets(encoderStream, srcFb));
+    RFB::FrameBufferPackets jobs;
+    ASSERT_NO_THROW(jobs = encoder->getFrameBufferPackets(encoderStream, srcFb));
 
-    ASSERT_EQ(packets.size(), 1);
-    StreamBufRef sb(packets.back().data(), packets.back().size());
+    ASSERT_EQ(jobs.size(), 1);
+    auto packet = jobs.back().get();
+    StreamBufRef sb(packet.data(), packet.size());
 
     // unpack header(region16,type32,length32,data)
     const int16_t rx = sb.readIntBE16();
