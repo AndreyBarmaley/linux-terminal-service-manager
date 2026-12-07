@@ -41,8 +41,10 @@ namespace bp_v2 = boost::process::v2;
 #endif
 
 namespace LTSM {
+#ifdef LTSM_ASIO_HAS_STREAM_FILE
     using AsyncStreamFileReadable = AsyncStream<boost::asio::stream_file, StreamMode::IRead>;
     using AsyncStreamFileWritable = AsyncStream<boost::asio::stream_file, StreamMode::IWrite>;
+#endif
     using AsyncReadablePipe       = AsyncStream<boost::asio::readable_pipe, StreamMode::IRead>;
     using AsyncWritablePipe       = AsyncStream<boost::asio::writable_pipe, StreamMode::IWrite>;
 

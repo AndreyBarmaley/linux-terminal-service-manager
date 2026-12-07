@@ -3,8 +3,10 @@
 if(UNIX)
     # linux asio::stream_file
     pkg_search_module(URING REQUIRED liburing)
-    target_compile_definitions(${CUR_TARGET} PRIVATE BOOST_ASIO_HAS_IO_URING)
+    target_compile_definitions(${CUR_TARGET} PRIVATE BOOST_ASIO_HAS_IO_URING LTSM_ASIO_HAS_STREAM_FILE)
     target_link_libraries(${CUR_TARGET} PRIVATE ${URING_LIBRARIES})
+else()
+    target_compile_definitions(${CUR_TARGET} PRIVATE LTSM_ASIO_HAS_STREAM_FILE)
 endif()
 
 target_sources(${CUR_TARGET} PRIVATE channel_system.cpp)

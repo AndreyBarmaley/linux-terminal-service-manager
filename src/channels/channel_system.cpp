@@ -1399,6 +1399,7 @@ Channel::createStreamConnector(CID channel, AsyncStreamDescriptor&& sd, const Co
 /// createFileConnector
 Channel::ConnectorBasePtr
 Channel::createFileConnector(CID channel, const std::filesystem::path & path, const ConnectorMode & mode, const Opts & chOpts, ChannelBase & sender) {
+#ifdef LTSM_ASIO_HAS_STREAM_FILE
     Application::info("{}: id: {}, path: `{}', mode: {}", NS_FuncNameV, channel, path, Channel::Connector::modeString(mode));
 
     try {
@@ -1441,8 +1442,12 @@ Channel::createFileConnector(CID channel, const std::filesystem::path & path, co
         Application::error("{}: exception: {}", NS_FuncNameV, err.what());
         throw channel_error(NS_FuncNameS);
     }
-
     Application::error("{}: id: {}, {} failed", NS_FuncNameV, channel, "mode");
+#else
+#warning LTSM_ASIO_HAS_STREAM_FILE unsupported
+    Application::error("{}: id: {}, {} failed", NS_FuncNameV, channel, "LTSM_ASIO_HAS_STREAM_FILE");
+#endif // LTSM_ASIO_HAS_STREAM_FILE
+
     throw channel_error(NS_FuncNameS);
 }
 
