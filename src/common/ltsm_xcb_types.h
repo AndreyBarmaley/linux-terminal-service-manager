@@ -142,7 +142,9 @@ namespace LTSM {
             bool isValid(void) const override;
             bool contains(const Region &) const;
 
+            Region intersected(int16_t rx, int16_t ry, uint16_t rw, uint16_t rh) const;
             Region intersected(const Region &) const;
+
             Region align(size_t) const;
 
             static bool intersects(const Region &, const Region &);

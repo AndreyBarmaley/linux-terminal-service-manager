@@ -33,7 +33,9 @@ namespace LTSM {
     namespace Connector {
         /* Connector::VNC */
         class X11VNC : public RFB::X11Server {
+            const size_t thread_num_{4};
             [[maybe_unused]] boost::asio::io_context& ioc_;
+            boost::asio::thread_pool thread_pool_{thread_num_};
             std::unordered_map<uint32_t, int> keymap_;
 
             const JsonObject* config_ = nullptr;
@@ -54,7 +56,6 @@ namespace LTSM {
             void xcbDisableMessages(bool) override;
 
             bool rfbClipboardEnable(void) const override;
-            bool rfbDesktopResizeEnabled(void) const override;
             RFB::SecurityInfo rfbSecurityInfo(void) const override;
             int rfbUserKeycode(uint32_t) const override;
 

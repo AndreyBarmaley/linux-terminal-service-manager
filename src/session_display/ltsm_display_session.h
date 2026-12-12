@@ -54,6 +54,7 @@ namespace bp = boost::process::v2;
 namespace LTSM::DisplaySession {
     using StdoutBuf = std::vector<uint8_t>;
     using StatusStdout = sdbus::Struct<int, StdoutBuf>;
+    using SessionSize = sdbus::Struct<uint16_t, uint16_t>;
     using ArgsList = std::vector<std::string>;
 
     namespace SessionProcess {
@@ -123,6 +124,7 @@ namespace LTSM::DisplaySession {
         void stop(void) noexcept;
 
         int32_t getVersion(void) override;
+        SessionSize getSessionSize(void) override;
         void serviceShutdown(void) override;
         void setDebug(const std::string & level) override;
 

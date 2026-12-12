@@ -642,8 +642,6 @@ namespace LTSM::Manager {
         JsonObjectStream jos;
         jos.push("displaynum", displayNum);
         jos.push("pid1", pid1);
-        jos.push("width", width);
-        jos.push("height", height);
         jos.push("uid", userInfo->uid());
         jos.push("gid", userInfo->gid());
         jos.push("lifetime:limit", lifeTimeLimitSec.load());
@@ -1167,9 +1165,12 @@ namespace LTSM::Manager {
             if(auto lastsec = std::min(lastSecStarted, lastSecOnlined); lastsec < UINT32_MAX) {
                 // inform alert
                 if(100 > lastsec) {
+                    auto proxy = std::make_unique<DisplaySessionProxy>(ptr->dbusAddress, ptr->displayNum);
+                    uint16_t sw, sh;
+                    std::tie(sw, sh) = proxy->getSessionSize();
                     emitClearRenderPrimitives(ptr->displayNum);
                     // send render rect
-                    const uint16_t fw = ptr->width;
+                    const uint16_t fw = sw;
                     const uint16_t fh = 24;
                     emitAddRenderRect(ptr->displayNum, {0, 0, fw, fh}, {0x10, 0x17, 0x80}, true);
                     // send render text
@@ -1625,11 +1626,24 @@ namespace LTSM::Manager {
             return -1;
         }
 
+        if(! loginSess->authCache) {
+            Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldScreen);
+            return -1;
+        }
+
+        if(! loginSess->authCache->isLogin(userName)) {
+            Application::error("{}: invalid auth: {}, display: {}, login: {}",
+                NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
+            return -1;
+        }
+
         if(auto userSessions = findUserSessions(userName); !userSessions.empty()) {
             auto oldSess = userSessions.front();
 
             Application::info("{}: {}, display: {}, user: {}, pid: {}",
                     NS_FuncNameV, "connect to session", oldSess->displayNum, oldSess->userInfo->user(), oldSess->pid1);
+
+            loginSess->authCache.reset();
 
             // dbus thread safe
             auto started = asio::co_spawn(ioc_,
@@ -1645,17 +1659,6 @@ namespace LTSM::Manager {
 
             if(! oldSess->pamSession) {
                 Application::error("{}: pam error, display: {}", NS_FuncNameV, oldSess->displayNum);
-                return -1;
-            }
-
-            if(! oldSess->authCache) {
-                Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldSess->displayNum);
-                return -1;
-            }
-
-            if(! oldSess->authCache->isLogin(userName)) {
-                Application::error("{}: invalid auth: {}, display: {}, login: {}",
-                    NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
                 return -1;
             }
 
@@ -1697,23 +1700,12 @@ namespace LTSM::Manager {
             return res;
         }
 
-        if(! loginSess->authCache) {
-            Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldScreen);
-            return -1;
-        }
-
-        if(! loginSess->authCache->isLogin(userName)) {
-            Application::error("{}: invalid auth: {}, display: {}, login: {}",
-                NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
-            return -1;
-        }
-
         // get owner screen
         auto newSess = runNewDisplaySession(std::move(loginSess->authCache), std::move(loginSess->environments), std::move(loginSess->options));
         if(! newSess) {
             return -1;
         }
-        
+
         // registered DisplaySession job
         asio::post(childs_guard_, [this, pid = newSess->pid1](){
             child_pids_.emplace(pid);
@@ -3030,18 +3022,6 @@ namespace LTSM::Manager {
 
         Application::warning("{}: display not found: {}", NS_FuncNameV, display);
         return "none";
-    }
-
-    void DBusAdaptor::busDisplayResized(const int32_t & display, const uint16_t & width, const uint16_t & height) {
-        Application::debug(DebugType::Dbus, "{}: display: {}, width: {}, height: {}",
-                           NS_FuncNameV, display, width, height);
-
-        if(auto xvfb = findDisplaySession(display)) {
-            xvfb->width = width;
-            xvfb->height = height;
-        } else {
-            Application::warning("{}: display not found: {}", NS_FuncNameV, display);
-        }
     }
 
     void DBusAdaptor::busSetEncryptionInfo(const int32_t & display, const std::string & info) {

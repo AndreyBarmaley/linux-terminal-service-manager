@@ -156,6 +156,10 @@ namespace LTSM {
             return true;
         }
 
+        Region Region::intersected(int16_t rx, int16_t ry, uint16_t rw, uint16_t rh) const {
+            return intersected({rx, ry, rw, rh});
+        }
+
         Region Region::intersected(const Region & reg) const {
             Region res;
             intersection(*this, reg, & res);

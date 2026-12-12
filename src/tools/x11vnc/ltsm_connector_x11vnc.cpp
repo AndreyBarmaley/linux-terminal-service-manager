@@ -38,6 +38,10 @@ namespace LTSM {
             remoteaddr_.assign(env);
         }
 
+        if(config_->getBoolean("DesktopResized")) {
+            setFlag(RFB::ServerFlags::DesktopResizeSupported);
+        }
+
         loadKeymap();
     }
 
@@ -67,10 +71,6 @@ namespace LTSM {
 
     bool Connector::X11VNC::rfbClipboardEnable(void) const {
         return config_->getBoolean("ClipBoard");
-    }
-
-    bool Connector::X11VNC::rfbDesktopResizeEnabled(void) const {
-        return config_->getBoolean("DesktopResized");
     }
 
     bool Connector::X11VNC::xcbNoDamageOption(void) const {
@@ -163,17 +163,21 @@ namespace LTSM {
     }
 
     uint16_t Connector::X11VNC::encodingThreads(void) const {
-        return 1;
+        return thread_num_;
     }
 
     std::future<BinaryBuf> Connector::X11VNC::postEncoderJob(RFB::PostEncoderJobCb && func, XCB::Region reg) {
         std::promise<BinaryBuf> prom;
         auto ret = prom.get_future();
-        try {
-            prom.set_value(func(reg));
-        } catch(const std::exception&) {
-            prom.set_exception_at_thread_exit(std::current_exception());
-        }
+
+        boost::asio::post(thread_pool_, [promise=std::move(prom), job=std::move(func), reg]() mutable {
+            try {
+                promise.set_value(job(reg));
+            } catch(const std::exception&) {
+                promise.set_exception_at_thread_exit(std::current_exception());
+            }
+        });
+
         return ret;
     }
 }

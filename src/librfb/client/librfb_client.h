@@ -101,7 +101,6 @@ namespace LTSM {
             void recvContinuousUpdatesEvent(void);
 
             boost::asio::awaitable<void> recvDecodingLtsmAwait(const XCB::Region &);
-            boost::asio::awaitable<void> recvDecodingLastRectAwait(const XCB::Region &);
             boost::asio::awaitable<void> recvDecodingLtsmCursorAwait(const XCB::Region &);
             boost::asio::awaitable<void> recvDecodingRichCursorAwait(const XCB::Region &);
             boost::asio::awaitable<void> recvDecodingExtDesktopSizeAwait(int status, int err, const XCB::Size &);

@@ -40,13 +40,29 @@ namespace LTSM::Connector {
         explicit rdp_error(std::string_view what) : std::runtime_error(view2string(what)) {}
     };
 
+    struct FreeDeleter {
+        void operator()(void* ptr) const noexcept {
+            std::free(ptr);
+        }
+    };
+
+    using FreeRdpBufferPtr = std::unique_ptr<BYTE[], FreeDeleter>;
+
+    struct BitmapsData {
+        std::vector<BITMAP_DATA> maps;
+        std::vector<FreeRdpBufferPtr> ptrs;
+
+        BitmapsData(size_t rez) {
+            maps.reserve(rez);
+            ptrs.reserve(rez);
+        }
+    };
+
     class ConnectorRdp : public DBusProxy, public XCB::RootDisplay {
         std::unique_ptr<FreeRdpEvents> rdpEvents_;
         PixelFormat serverPf_;
-        XCB::Region damageRegion_;
 
         std::once_flag stopFlag_;
-        std::atomic<uint16_t> update_jobs_{0};
 
         int socket_fd_{-1};
         uint32_t frameRate_{16};
@@ -56,6 +72,7 @@ namespace LTSM::Connector {
 
         boost::asio::cancellation_signal rdp_events_cancel_;
         boost::asio::cancellation_signal xcb_events_cancel_;
+        boost::asio::cancellation_signal enc_events_cancel_;
         boost::asio::strand<boost::asio::any_io_executor> xcb_strand_;
         boost::asio::strand<boost::asio::any_io_executor> rdp_strand_;
         boost::asio::steady_timer tm_not_activated_;
@@ -73,17 +90,19 @@ namespace LTSM::Connector {
         void serverScreenUpdateRequest(const XCB::Region &) override;
 
         // root display
-        void xcbDamageNotifyEvent(const xcb_rectangle_t &, uint8_t level) override;
         void xcbRandrScreenChangedEvent(const XCB::Size &, const xcb_randr_notify_event_t &) override;
         void xcbXkbGroupChangedEvent(int) override;
 
-        void xcbUpdateDisplay(void);
+        //void xcbUpdateDisplay(void);
+        //void xcbUpdateRegion(const XCB::Region&);
         void xcbKeyboardEvent(uint16_t flags, uint16_t code);
         void xcbMouseEvent(uint16_t flags, uint16_t posx, uint16_t posy);
 
-        bool rdpUpdateBitmapPlanar(const XCB::Region &, const XCB::PixmapInfoReply &);
-        bool rdpUpdateBitmapInterleaved(const XCB::Region &, const XCB::PixmapInfoReply &);
+        BitmapsData rdpEncodePlanar(const XCB::Region &, const XCB::PixmapInfoReply &);
+        BitmapsData rdpEncodeInterleaved(const XCB::Region &, const XCB::PixmapInfoReply &);
         void rdpDesktopResizeEvent(const XCB::Size &);
+        void rdpSendUpdateRegion(const XCB::Region &);
+        void rdpUpdateBitmaps(const BitmapsData&);
 
         bool rdpChannelsInit(void);
         void rdpChannelsFree(void);
@@ -91,8 +110,9 @@ namespace LTSM::Connector {
 
         boost::asio::awaitable<void> createX11SessionAwait(const XCB::Size&, uint8_t depth);
         boost::asio::awaitable<void> onLoginSuccessAwait(std::string userName, uint32_t userUid, XCB::Size);
-        boost::asio::awaitable<void> waitUpdateProcessAwait(void);
-        boost::asio::awaitable<void> xcbEventsAwait(void);
+        boost::asio::awaitable<void> xcbEventsLoopAwait(void);
+        boost::asio::awaitable<void> rdpEventsLoopAwait(void);
+        boost::asio::awaitable<void> encEventsLoopAwait(void);
 
       public:
         ConnectorRdp(const std::filesystem::path & confile, int fd, bool debug);
@@ -105,7 +125,7 @@ namespace LTSM::Connector {
         bool xcbNoDamageOption(void) const;
 
         bool serverCapabilitiesEvent(rdpSettings*);
-        bool clientCapabilitiesEvent(const rdpSettings*) const;
+        bool clientCapabilitiesEvent(const rdpSettings*);
         bool serverActivateEvent(const rdpSettings*);
         bool serverAdjustMonitorsEvent(const rdpSettings*) const;
         bool serverPostConnectEvent(const rdpSettings*);

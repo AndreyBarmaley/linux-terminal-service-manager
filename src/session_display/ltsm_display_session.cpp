@@ -504,6 +504,16 @@ namespace LTSM::DisplaySession {
         return jos.flush();
     }
 
+    SessionSize DBusAdaptor::getSessionSize(void) {
+        try {
+            auto wsz = XCB::RootDisplay(display_num_).size();
+            return SessionSize{ wsz.width, wsz.height };
+        } catch(const std::exception& err) {
+            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+        }
+        return SessionSize{ 0, 0 };
+    }
+
     int32_t DBusAdaptor::runSessionCommandAsync(const std::string & cmd, const std::vector<std::string> & args, const std::vector<std::string> & envs) {
         Application::debug(DebugType::Dbus, "{}: cmd: {}, args: [{}]", NS_FuncNameV, cmd, Tools::join(args, ", "));
 

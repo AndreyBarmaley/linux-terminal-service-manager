@@ -38,7 +38,9 @@ namespace LTSM::Connector {
     ConnectorLtsm::ConnectorLtsm(const std::filesystem::path & confile, bool debug)
         : DBusProxy(ConnectorType::LTSM, confile, debug)
         , RFB::X11Server(ioc())
-        , transfer_strand_{get_executor()} {}
+        , transfer_strand_{get_executor()} {
+        setFlag(RFB::ServerFlags::DesktopResizeSupported);
+    }
 
     ConnectorLtsm::~ConnectorLtsm() {
         stop();
@@ -271,12 +273,8 @@ namespace LTSM::Connector {
         return config().getStdListForward<std::string>("encoding:blacklist");
     }
 
-    void ConnectorLtsm::serverDisplayResizedEvent(const XCB::Size & sz) {
-        busDisplayResized(displayNum(), sz.width, sz.height);
-    }
-
     void ConnectorLtsm::serverEncodingsEvent(void) {
-        if(isClientLtsmSupported()) {
+        if(clientLtsmSupported()) {
             sendEncodingLtsmSupported();
         }
     }
@@ -351,10 +349,6 @@ namespace LTSM::Connector {
         return config().getBoolean("vnc:clipboard");
     }
 
-    bool ConnectorLtsm::rfbDesktopResizeEnabled(void) const {
-        return true;
-    }
-
     bool ConnectorLtsm::xcbAllowMessages(void) const {
         return DBusProxy::xcbAllowMessages();
     }
@@ -366,7 +360,7 @@ namespace LTSM::Connector {
     }
 
     bool ConnectorLtsm::xcbNoDamageOption(void) const {
-        return isClientLtsmSupported() && x11NoDamage_;
+        return clientLtsmSupported() && x11NoDamage_;
     }
 
     void ConnectorLtsm::xcbDisableMessages(bool f) {

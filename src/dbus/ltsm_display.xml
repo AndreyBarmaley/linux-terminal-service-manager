@@ -8,6 +8,10 @@
             <arg type="i" name="version" direction="out" />
         </method>
 
+        <method name="getSessionSize">
+            <arg type="(qq)" name="sz" direction="out" />
+        </method>
+
         <method name="serviceShutdown">
         </method>
 

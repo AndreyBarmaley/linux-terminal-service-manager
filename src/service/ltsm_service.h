@@ -272,8 +272,6 @@ namespace LTSM::Manager {
         int loginFailures = 0;
         int connectorFailures = 0;
 
-        uint16_t width = 0;
-        uint16_t height = 0;
         uint8_t depth = 0;
 
         std::atomic<SessionMode> mode{ SessionMode::Shutdown };
@@ -458,7 +456,6 @@ namespace LTSM::Manager {
         void busSendMessage(const int32_t & display, const std::string & message) override;
         void busSendNotify(const int32_t & display, const std::string & summary,
                            const std::string & body, const uint8_t & icontype, const uint8_t & urgency) override;
-        void busDisplayResized(const int32_t & display, const uint16_t & width, const uint16_t & height) override;
         bool busCreateChannel(const int32_t & display, const std::string & client, const std::string & cmode,
                               const std::string & server, const std::string & smode, const std::string & speed) override;
         bool busDestroyChannel(const int32_t & display, const uint8_t & channel) override;
