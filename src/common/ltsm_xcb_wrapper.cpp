@@ -437,12 +437,12 @@ namespace LTSM {
     }
 
     // XCB::ModuleWindowDamage
-    XCB::ModuleWindowDamage::ModuleWindowDamage(const ConnectionShared & ptr, xcb_drawable_t draw)
+    XCB::ModuleWindowDamage::ModuleWindowDamage(const ConnectionShared & ptr, xcb_drawable_t draw, xcb_damage_report_level_t level)
         : ModuleDamage(ptr), win(draw) {
         type = Module::WINDAMAGE;
         xid = xcb_generate_id(ptr.get());
 
-        auto cookie = xcb_damage_create_checked(ptr.get(), xid, win, XCB_DAMAGE_REPORT_LEVEL_RAW_RECTANGLES);
+        auto cookie = xcb_damage_create_checked(ptr.get(), xid, win, level);
 
         if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
             error(ptr.get(), err.get(), NS_FuncNameV, "xcb_damage_create");
@@ -510,6 +510,37 @@ namespace LTSM {
         }
 
         return false;
+    }
+
+    // XCB::ModuleWinFixesDamage
+    XCB::ModuleWinFixesDamage::ModuleWinFixesDamage(const ConnectionShared & conn, xcb_drawable_t win, XCB::FixesRegionIdPtr ptr)
+        : ModuleWindowDamage(conn, win, XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY), fixes(std::move(ptr)) {
+    }
+
+    std::vector<xcb_rectangle_t> XCB::ModuleWinFixesDamage::fetchDamageRegions(void) const {
+        if(auto ptr = conn.lock(); ptr) {
+            const auto& damage = xid;
+            const auto& region = fixes->xid;
+            // move damage -> region
+            xcb_damage_subtract(ptr.get(), damage, XCB_NONE, region);
+            // get result
+            auto xcbReply = getReplyFunc2(xcb_xfixes_fetch_region, ptr.get(), region);
+
+            if(const auto & err = xcbReply.error()) {
+                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_fetch_region");
+                throw xcb_error(NS_FuncNameS);
+            }
+
+            if(const auto & reply = xcbReply.reply()) {
+                int count = xcb_xfixes_fetch_region_rectangles_length(reply.get());
+                xcb_rectangle_t *rects = xcb_xfixes_fetch_region_rectangles(reply.get());
+                if(rects && 0 < count) {
+                    return std::vector<xcb_rectangle_t>{rects, rects + count};
+                }
+            }
+        }
+
+        return {};
     }
 
     // XCB::ModuleTest
@@ -2622,6 +2653,7 @@ namespace LTSM {
 
         // required
         _modWinFixes = std::make_unique<ModuleWindowFixes>(_conn, _screen->root);
+        //
 
         // safe init modules
         if(modules & InitModules::Test) {
@@ -2642,9 +2674,9 @@ namespace LTSM {
 
         if(modules & InitModules::Damage) {
             try {
-                _modWinDamage = std::make_unique<ModuleWindowDamage>(_conn, _screen->root);
+                _modWinFixesDamage = std::make_unique<ModuleWinFixesDamage>(_conn, _screen->root, _modWinFixes->createRegion());
             } catch(const std::exception & err) {
-                Application::warning("{}: {} failed", NS_FuncNameV, "ModuleWindowDamage");
+                Application::warning("{}: {} failed", NS_FuncNameV, "ModuleWinFixesDamage");
             }
         }
 
@@ -2687,7 +2719,6 @@ namespace LTSM {
         updateGeometrySize();
 
         // create damage notify
-        createFullScreenDamage();
         xcb_flush(_conn.get());
 
         xcbDisplayConnectedEvent();
@@ -2697,7 +2728,7 @@ namespace LTSM {
     void XCB::RootDisplay::displayReconnect(int displayNum, int modules, const AuthCookie* auth) {
         _modSelectionPaste.reset();
         _modSelectionCopy.reset();
-        _modWinDamage.reset();
+        _modWinFixesDamage.reset();
         _modTest.reset();
         _modRandr.reset();
         _modShm.reset();
@@ -2725,15 +2756,6 @@ namespace LTSM {
         return {_screen->width_in_pixels, _screen->height_in_pixels};
     }
 
-    bool XCB::RootDisplay::createFullScreenDamage(void) {
-        if(_modWinDamage) {
-            _modWinDamage->addRegion(regionToXcb(region()));
-            return true;
-        }
-
-        return false;
-    }
-
     XCB::ModuleExtension* XCB::RootDisplay::getExtension(const Module & mod) {
         return const_cast<XCB::ModuleExtension*>(getExtensionConst(mod));
     }
@@ -2749,7 +2771,7 @@ namespace LTSM {
 
             case Module::DAMAGE:
             case Module::WINDAMAGE:
-                return _modWinDamage.get();
+                return _modWinFixesDamage.get();
 
             case Module::XFIXES:
             case Module::WINFIXES:
@@ -2778,8 +2800,8 @@ namespace LTSM {
         switch(mod) {
             case Module::DAMAGE:
             case Module::WINDAMAGE:
-                if(_modWinDamage) {
-                    _modWinDamage.reset();
+                if(_modWinFixesDamage) {
+                    _modWinFixesDamage.reset();
                     xcb_flush(_conn.get());
                 }
 
@@ -2835,7 +2857,7 @@ namespace LTSM {
     }
 
     bool XCB::RootDisplay::isDamageNotify(const GenericEvent & ev) const {
-        return _modWinDamage ? _modWinDamage->isEventType(ev, XCB_DAMAGE_NOTIFY) : false;
+        return _modWinFixesDamage ? _modWinFixesDamage->isEventType(ev, XCB_DAMAGE_NOTIFY) : false;
     }
 
     bool XCB::RootDisplay::isXFixesSelectionNotify(const GenericEvent & ev) const {
@@ -3064,6 +3086,10 @@ namespace LTSM {
     }
 
     XCB::PixmapInfoReply XCB::RootDisplay::copyRootImageRegion(const Region & reg, ShmIdShared shm) const {
+        return copyRootImageRegion(regionToXcb(reg), std::move(shm));
+    }
+    
+    XCB::PixmapInfoReply XCB::RootDisplay::copyRootImageRegion(const xcb_rectangle_t & reg, ShmIdShared shm) const {
         Application::debug(DebugType::Xcb, "{}: region: {}", NS_FuncNameV, reg);
         const uint32_t planeMask = 0xFFFFFFFF;
 
@@ -3098,7 +3124,7 @@ namespace LTSM {
         PixmapInfoReply res;
 
         if(pitch == 0) {
-            Application::error("{}: copy root image error, empty size: {}, bpp: {}", NS_FuncNameV, reg.toSize(), bitsPerPixel());
+            Application::error("{}: copy root image error, empty pitch, size: {}, bpp: {}", NS_FuncNameV, XCB::Size(reg.width,reg.height), bitsPerPixel());
             return res;
         }
 
@@ -3153,8 +3179,16 @@ namespace LTSM {
         return res;
     }
 
+    std::vector<xcb_rectangle_t> XCB::RootDisplay::fetchDamageRegions(void) const {
+        if(_modWinFixesDamage) {
+            return _modWinFixesDamage->fetchDamageRegions();
+        }
+
+        return {};
+    }
+
     bool XCB::RootDisplay::rootDamageAddRegions(const xcb_rectangle_t* rects, size_t counts) {
-        if(_modWinDamage && _modWinDamage->addRegions(rects, counts)) {
+        if(_modWinFixesDamage && _modWinFixesDamage->addRegions(rects, counts)) {
             xcb_flush(_conn.get());
             return true;
         }
@@ -3163,7 +3197,7 @@ namespace LTSM {
     }
 
     bool XCB::RootDisplay::rootDamageAddRegion(const Region & reg) {
-        if(_modWinDamage && _modWinDamage->addRegion(reg)) {
+        if(_modWinFixesDamage && _modWinFixesDamage->addRegion(reg)) {
             xcb_flush(_conn.get());
             return true;
         }
@@ -3172,7 +3206,7 @@ namespace LTSM {
     }
 
     bool XCB::RootDisplay::rootDamageSubtrack(const Region & reg) const {
-        if(_modWinDamage && _modWinDamage->subtrackRegion(reg)) {
+        if(_modWinFixesDamage && _modWinFixesDamage->subtrackRegion(reg)) {
             xcb_flush(_conn.get());
             return true;
         }
@@ -3183,22 +3217,7 @@ namespace LTSM {
     XCB::GenericEvent XCB::RootDisplay::pollEvent(void) {
         auto ev = GenericEvent(xcb_poll_for_event(_conn.get()));
 
-        if(isDamageNotify(ev)) {
-            auto wsz = size();
-            auto dn = reinterpret_cast<xcb_damage_notify_event_t*>(ev.get());
-
-            if(dn->area.x + dn->area.width > wsz.width || dn->area.y + dn->area.height > wsz.height) {
-                Application::warning("{}: damage discard, region: {}, level: {}, sequence: {}, timestamp: {}",
-                                     NS_FuncNameV, dn->area, dn->level, dn->sequence, dn->timestamp);
-                xcb_discard_reply(_conn.get(), dn->sequence);
-                return GenericEvent();
-            }
-
-            Application::debug(DebugType::Xcb, "{}: damage notify, region: {}, level: {}, sequence: {}, timestamp: {}",
-                               NS_FuncNameV, dn->area, dn->level, dn->sequence, dn->timestamp);
-
-            xcbDamageNotifyEvent(dn->area, dn->level);
-        } else if(isXFixesSelectionNotify(ev)) {
+        if(isXFixesSelectionNotify(ev)) {
             auto sn = reinterpret_cast<xcb_xfixes_selection_notify_event_t*>(ev.get());
             auto selAtom = AtomName(_conn.get(), sn->selection);
             Application::debug(DebugType::Xcb, "{}: selection notify, subtype: {}, window: {:#010x}, owner: {:#010x}, selection {}, time1: {}, time2: {}",

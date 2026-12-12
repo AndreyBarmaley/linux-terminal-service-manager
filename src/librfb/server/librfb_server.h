@@ -61,12 +61,127 @@ namespace LTSM {
         using TransferChannel = boost::asio::experimental::concurrent_channel<void(boost::system::error_code, BinaryBuf)>;
         constexpr int TransferChannelSize = 256;
 
+        namespace ServerFlags {
+            enum : uint32_t {
+                DesktopResizeSupported = 1 << 20,
+                DesktopResizeProcessed = 1 << 21
+            };
+        }
+
+        class ClientFlags {
+            std::atomic<uint32_t> flags_ = 0;
+
+          protected:
+            void resetFlag(uint32_t val) {
+                flags_ &= ~val;
+            }
+
+            void setFlag(uint32_t val) {
+                flags_ |= val;
+            }
+
+            void setFlag(uint32_t val, bool st) {
+                if(st) {
+                    setFlag(val);
+                } else {
+                    resetFlag(val);
+                }
+            }
+
+            bool isFlag(uint32_t val) const {
+                return (flags_ & val) == val;
+            }
+
+          public:
+            ClientFlags(uint32_t val) : flags_(val) {}
+            ~ClientFlags() = default;
+
+            enum : uint32_t {
+                TrueColor = 1 << 0,
+                BigEndian = 1 << 1,
+                FullUpdate = 1 << 2,
+                IncrementalUpdate = 1 << 3,
+                ContinueUpdateSupported = 1 << 4,
+                ContinueUpdateStarted = 1 << 5,
+                ContinueUpdateStopping = 1 << 6,
+                UpdateCursorSupported = 1 << 7,
+                PixelFormatReceived = 1 << 8,
+                DesktopResizeSupported = 1 << 9,
+                DesktopResizeNegotiation = 1 << 10,
+                LtsmSupported = 1 << 11,
+                LtsmKeyboard = 1 << 12
+            };
+
+            bool clientLtsmSupported(void) const {
+                return isFlag(LtsmSupported);
+            }
+
+            bool clientLtsmKeyboard(void) const {
+                return isFlag(LtsmKeyboard);
+            }
+
+            bool clientLtsmCursor(void) const {
+                return isFlag(LtsmSupported|UpdateCursorSupported);
+            }
+
+            bool clientTrueColor(void) const {
+                return isFlag(TrueColor);
+            }
+
+            bool clientBigEndian(void) const {
+                return isFlag(BigEndian);
+            }
+
+            bool clientIncrementalUpdate(void) const {
+                return isFlag(IncrementalUpdate);
+            }
+
+            bool clientFullUpdate(void) const {
+                return isFlag(FullUpdate);
+            }
+
+            bool clientContinueUpdateSupported(void) const {
+                return isFlag(ContinueUpdateSupported);
+            }
+
+            bool clientContinueUpdateStarted(void) const {
+                return isFlag(ContinueUpdateStarted);
+            }
+
+            bool clientContinueUpdateStopping(void) const {
+                return isFlag(ContinueUpdateStopping);
+            }
+
+            bool clientUpdateCursorSupported(void) const {
+                return isFlag(UpdateCursorSupported);
+            }
+
+            bool clientPixelFormatReceived(void) const {
+                return isFlag(PixelFormatReceived);
+            }
+
+            bool clientDesktopResizeSupported(void) const {
+                return isFlag(DesktopResizeSupported);
+            }
+
+            bool clientDesktopResizeNegotiation(void) const {
+                return isFlag(DesktopResizeNegotiation);
+            }
+
+            bool serverDesktopResizeSupported(void) const {
+                return isFlag(ServerFlags::DesktopResizeSupported);
+            }
+
+            bool serverDesktopResizeProcessed(void) const {
+                return isFlag(ServerFlags::DesktopResizeProcessed);
+            }
+        };
+
         /// ServerEncoder
-        class ServerEncoder : public ChannelListener, public EncoderStream, public ExtClip {
+        class ServerEncoder : public ChannelListener, public EncoderStream, public ClientFlags, public ExtClip {
 
             boost::asio::strand<boost::asio::any_io_executor> rfb_strand_;
             boost::asio::strand<boost::asio::any_io_executor> xcb_strand_;
-            boost::asio::steady_timer timer_updates_;
             AsyncWait wait_fbupdate_;
 
             TransferChannel packets_channel_;
@@ -79,17 +194,10 @@ namespace LTSM {
             std::unique_ptr<AsyncStreamBase> stream_; /// socket layer
             std::unique_ptr<EncodingBase> encoder_;
 
-            PixelFormat clientPf;
-            ColorMap colourMap;
+            PixelFormat client_pf_;
+            ColorMap colour_map_;
 
             uint32_t fb_packet_size_ = 256 * 1024;
-
-            bool clientLtsmSupported = false;
-            bool clientLtsmKeyboard = false;
-            bool clientVideoSupported = false;
-            bool clientTrueColor = true;
-            bool clientBigEndian = false;
-            bool continueUpdatesProcessed = false;
 
           protected:
             friend class EncodingBase;
@@ -120,10 +228,7 @@ namespace LTSM {
 
             void setEncodingOptions(std::forward_list<std::string> &&, uint32_t frameRate);
 
-            bool isClientLtsmSupported(void) const;
-            bool isClientLtsmKeyboard(void) const;
             bool isClientSupportedEncoding(int) const;
-            bool isContinueUpdatesProcessed(void) const;
             bool isEncoderFFmpeg(void) const;
 
             boost::asio::awaitable<bool> authVncInitAwait(const std::string &);
@@ -133,7 +238,7 @@ namespace LTSM {
             void sendColourMap(int first);
             void sendBellEvent(void);
             void sendCutText(std::span<const uint8_t>, bool ext);
-            void sendContinuousUpdates(bool enable);
+            void sendContinuousUpdatesReply(bool enable);
             void sendFrameBufferUpdate(const FrameBuffer &);
             void sendEncodingDesktopResize(const DesktopResizeStatus&, const DesktopResizeError&, const XCB::Size&);
             void sendEncodingRichCursor(const FrameBuffer & fb, const XCB::Point &);
@@ -212,7 +317,6 @@ namespace LTSM {
             virtual void serverRecvFBUpdateEvent(bool incremental, const XCB::Region &) { /* empty */ }
             virtual void serverRecvSetContinuousUpdatesEvent(bool enable, const XCB::Region &) { /* empty */ }
             virtual void serverRecvDesktopSizeEvent(std::vector<ScreenInfo>&&) { /* empty */ }
-            virtual void serverSendFBUpdateEvent(const XCB::Region &) const { /* empty */ }
         };
     }
 }

@@ -1031,37 +1031,45 @@ namespace LTSM {
     asio::awaitable<void> RFB::ClientDecoder::recvDecodingLtsmCursorAwait(const XCB::Region & reg) {
         Application::debug(DebugType::Rfb, "{}: decoding region: {}", NS_FuncNameV, reg);
 
-        BinaryBuf buf;
-        const uint32_t cursorId = co_await stream_->async_recv_be32();
-        const uint32_t rawsz = co_await stream_->async_recv_be32();
+        if(reg.isEmpty()) {
+            Application::warning("{}: CURSOR OFF event", NS_FuncNameV);
+        } else {
+            BinaryBuf buf;
+            const uint32_t cursorId = co_await stream_->async_recv_be32();
+            const uint32_t rawsz = co_await stream_->async_recv_be32();
 
-        if(rawsz) {
-            auto zipsz = co_await stream_->async_recv_be32();
+            if(rawsz) {
+                auto zipsz = co_await stream_->async_recv_be32();
 
-            if(zipsz) {
-                auto zip = co_await stream_->async_recv_buffer(zipsz);
-                buf = Tools::zlibUncompress(zip, rawsz);
-            } else {
-                buf = co_await stream_->async_recv_buffer(rawsz);
+                if(zipsz) {
+                    auto zip = co_await stream_->async_recv_buffer(zipsz);
+                    buf = Tools::zlibUncompress(zip, rawsz);
+                } else {
+                    buf = co_await stream_->async_recv_buffer(rawsz);
+                }
             }
+
+            clientRecvLtsmCursorEvent(reg.topLeft(), reg.toSize(), cursorId, std::move(buf));
         }
 
-        clientRecvLtsmCursorEvent(reg.topLeft(), reg.toSize(), cursorId, std::move(buf));
         co_return;
     }
 
     asio::awaitable<void> RFB::ClientDecoder::recvDecodingRichCursorAwait(const XCB::Region & reg) {
         Application::debug(DebugType::Rfb, "{}: decoding region: {}", NS_FuncNameV, reg);
 
-        const auto bufsz = static_cast<uint32_t>(reg.width) * reg.height * clientFormat().bytePerPixel();
-        const auto masksz = std::floor((static_cast<uint32_t>(reg.width) + 7) / 8) * reg.height;
+        if(reg.isEmpty()) {
+            Application::warning("{}: CURSOR OFF event", NS_FuncNameV);
+        } else {
+            const auto bufsz = static_cast<uint32_t>(reg.width) * reg.height * clientFormat().bytePerPixel();
+            const auto masksz = std::floor((static_cast<uint32_t>(reg.width) + 7) / 8) * reg.height;
 
-        auto buf = co_await stream_->async_recv_buffer(bufsz);
-        auto mask = co_await stream_->async_recv_buffer(masksz);
+            auto buf = co_await stream_->async_recv_buffer(bufsz);
+            auto mask = co_await stream_->async_recv_buffer(masksz);
 
-        Application::trace(DebugType::Rfb, "{}: bufsz: {}, masksz: {}", NS_FuncNameV, buf.size(), mask.size());
-
-        clientRecvRichCursorEvent(reg.topLeft(), reg.toSize(), std::move(buf), std::move(mask));
+            Application::trace(DebugType::Rfb, "{}: bufsz: {}, masksz: {}", NS_FuncNameV, buf.size(), mask.size());
+            clientRecvRichCursorEvent(reg.topLeft(), reg.toSize(), std::move(buf), std::move(mask));
+        }
         co_return;
     }
 

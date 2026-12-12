@@ -25,16 +25,23 @@
 #define _LTSM_X11VNC_
 
 #include <boost/asio.hpp>
+#include <forward_list>
 #include "ltsm_application.h"
+#include "ltsm_connector_x11vnc.h"
 
-#define LTSM_X11VNC_VERSION 20260810
+#define LTSM_X11VNC_VERSION 20261201
 
 namespace LTSM {
+    using ConnectorPtr = std::unique_ptr<Connector::X11VNC>;
+
     class X11Vnc : public ApplicationJsonConfig {
         boost::asio::io_context ioc_;
+        boost::asio::signal_set signals_;
+        boost::asio::cancellation_signal coro_cancel_;
 
         boost::asio::awaitable<void> startInetd(void);
         boost::asio::awaitable<void> startSocket(uint16_t port);
+        std::forward_list<Connector::X11VNC> clients_;
 
       public:
         X11Vnc(int argc, const char** argv);

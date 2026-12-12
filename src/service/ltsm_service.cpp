@@ -1625,11 +1625,24 @@ namespace LTSM::Manager {
             return -1;
         }
 
+        if(! loginSess->authCache) {
+            Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldScreen);
+            return -1;
+        }
+
+        if(! loginSess->authCache->isLogin(userName)) {
+            Application::error("{}: invalid auth: {}, display: {}, login: {}",
+                NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
+            return -1;
+        }
+
         if(auto userSessions = findUserSessions(userName); !userSessions.empty()) {
             auto oldSess = userSessions.front();
 
             Application::info("{}: {}, display: {}, user: {}, pid: {}",
                     NS_FuncNameV, "connect to session", oldSess->displayNum, oldSess->userInfo->user(), oldSess->pid1);
+
+            loginSess->authCache.reset();
 
             // dbus thread safe
             auto started = asio::co_spawn(ioc_,
@@ -1645,17 +1658,6 @@ namespace LTSM::Manager {
 
             if(! oldSess->pamSession) {
                 Application::error("{}: pam error, display: {}", NS_FuncNameV, oldSess->displayNum);
-                return -1;
-            }
-
-            if(! oldSess->authCache) {
-                Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldSess->displayNum);
-                return -1;
-            }
-
-            if(! oldSess->authCache->isLogin(userName)) {
-                Application::error("{}: invalid auth: {}, display: {}, login: {}",
-                    NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
                 return -1;
             }
 
@@ -1697,23 +1699,12 @@ namespace LTSM::Manager {
             return res;
         }
 
-        if(! loginSess->authCache) {
-            Application::error("{}: auth is null, display: {}", NS_FuncNameV, oldScreen);
-            return -1;
-        }
-
-        if(! loginSess->authCache->isLogin(userName)) {
-            Application::error("{}: invalid auth: {}, display: {}, login: {}",
-                NS_FuncNameV, userName, oldScreen, loginSess->authCache->getLogin());
-            return -1;
-        }
-
         // get owner screen
         auto newSess = runNewDisplaySession(std::move(loginSess->authCache), std::move(loginSess->environments), std::move(loginSess->options));
         if(! newSess) {
             return -1;
         }
-        
+
         // registered DisplaySession job
         asio::post(childs_guard_, [this, pid = newSess->pid1](){
             child_pids_.emplace(pid);

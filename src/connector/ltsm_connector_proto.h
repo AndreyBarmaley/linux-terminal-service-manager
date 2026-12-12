@@ -69,7 +69,6 @@ namespace LTSM::Connector {
         uint32_t frameRateOption(void) const override;
 
         bool rfbClipboardEnable(void) const override;
-        bool rfbDesktopResizeEnabled(void) const override;
         RFB::SecurityInfo rfbSecurityInfo(void) const override;
         int rfbUserKeycode(uint32_t) const override;
 

@@ -31,7 +31,6 @@
 #include "ltsm_tools.h"
 #include "ltsm_global.h"
 #include "ltsm_x11vnc.h"
-#include "ltsm_connector_x11vnc.h"
 
 using namespace boost;
 
@@ -46,7 +45,9 @@ namespace LTSM {
 
     /* X11Vnc */
     X11Vnc::X11Vnc(int argc, const char** argv)
-        : ApplicationJsonConfig("ltsm_x11vnc") {
+        : ApplicationJsonConfig("ltsm_x11vnc")
+        , ioc_{}
+        , signals_{ioc_.get_executor(), SIGTERM, SIGINT} {
         configSetInteger("display", 0);
         configSetInteger("port", 5900);
         configSetInteger("threads", 2);
@@ -162,11 +163,14 @@ namespace LTSM {
 
         while (true) {
             asio::ip::tcp::socket sock = co_await acceptor.async_accept(asio::use_awaitable);
+            auto ep = sock.remote_endpoint();
+            Application::info("accepted client: {}", ep.address().to_string());
             asio::co_spawn(ioc_, [this, sock=std::move(sock)]() mutable -> asio::awaitable<void> {
                 try {
-                    auto conn = std::make_unique<Connector::X11VNC>(ioc_, config());
-                    conn->assignSocket(std::move(sock));
-                    co_await conn->rfbCommunicationAwait();
+                    clients_.emplace_front(ioc_, config());
+                    auto& conn = clients_.front();
+                    conn.assignSocket(std::move(sock));
+                    co_await conn.rfbCommunicationAwait();
                 } catch(const std::exception & err) {
                     Application::error("{}: exception: {}", NS_FuncNameV, err.what());
                 }
@@ -181,9 +185,10 @@ namespace LTSM {
         const int fd = dup(STDIN_FILENO);
 
         try {
-            auto conn = std::make_unique<Connector::X11VNC>(ioc_, config());
-            conn->assignSocketFd(fd);
-            co_await conn->rfbCommunicationAwait();
+            clients_.emplace_front(ioc_, config());
+            auto& conn = clients_.front();
+            conn.assignSocketFd(fd);
+            co_await conn.rfbCommunicationAwait();
         } catch(const std::exception & err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
         }
@@ -198,11 +203,19 @@ namespace LTSM {
             return 0;
         }
 
+        signals_.async_wait([&](const system::error_code& ec, int signal) {
+            if(ec != asio::error::operation_aborted) {
+                if(signal == SIGTERM || signal == SIGINT) {
+                    coro_cancel_.emit(asio::cancellation_type::terminal);
+                }
+            }
+        });
+
         if(configGetBoolean("inetd")) {
-            asio::co_spawn(ioc_, startInetd(), asio::detached);
+            asio::co_spawn(ioc_, startInetd(), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
         } else {
             const uint16_t port = configGetInteger("port");
-            asio::co_spawn(ioc_, startSocket(port), asio::detached);
+            asio::co_spawn(ioc_, startSocket(port), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
         }
 
         ioc_.run();

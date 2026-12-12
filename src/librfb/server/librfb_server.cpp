@@ -83,8 +83,9 @@ namespace LTSM {
 
     // ServerEncoder
     RFB::ServerEncoder::ServerEncoder(const boost::asio::any_io_executor& ctx)
-        : ChannelListener(ctx), rfb_strand_{ctx}, xcb_strand_{ctx}, timer_updates_{ctx},
-            wait_fbupdate_{xcb_strand_}, packets_channel_{rfb_strand_, TransferChannelSize} {
+        : ChannelListener(ctx), ClientFlags(ClientFlags::TrueColor),
+        rfb_strand_{ctx}, xcb_strand_{ctx}, wait_fbupdate_{xcb_strand_},
+        packets_channel_{rfb_strand_, TransferChannelSize} {
         stream_ = std::make_unique<AsyncTcpStream>(rfb_strand_);
     }
 
@@ -590,7 +591,7 @@ namespace LTSM {
         Application::notice("{}: server pf - bpp: {}, depth: {}, bigendian: {}, red({:#010x}), green({:#010x}), blue({:#010x})",
                             NS_FuncNameV, pf.bitsPerPixel(), displayDepth, (int) platformBigEndian(),
                             pf.rmask(), pf.gmask(), pf.bmask());
-        clientPf = serverFormat();
+        client_pf_ = serverFormat();
         StreamBuf sb(24 + desktopName.size());
 
         sb.writeIntBE16(displaySize.width).
@@ -624,6 +625,10 @@ namespace LTSM {
 
     void RFB::ServerEncoder::sendUpdateScreen(const XCB::Region & area) {
         // xcb context
+        if(area.isEmpty()) {
+            return;
+        }
+
         if(! encoder_) {
             Application::warning("{}: encoder null", NS_FuncNameV);
             return;
@@ -633,7 +638,6 @@ namespace LTSM {
             wait_fbupdate_.set();
             auto reply = serverFrameBuffer(area);
             sendFrameBufferUpdate(reply.fb);
-            serverSendFBUpdateEvent(area);
         } catch(const xcb_error_busy&) {
             Application::warning("{}: update busy, area: {}", NS_FuncNameV, area);
         } catch(const std::exception & err) {
@@ -650,7 +654,6 @@ namespace LTSM {
         if(stream_) {
             stream_->close();
         }
-        timer_updates_.cancel();
         wait_fbupdate_.cancel();
     }
 
@@ -758,7 +761,7 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::ServerEncoder::recvLtsmProtoAwait(void) {
-        if(! clientLtsmSupported) {
+        if(! clientLtsmSupported()) {
             Application::error("{}: client not support encoding: {}", NS_FuncNameV, RFB::encodingName(RFB::ENCODING_LTSM));
             throw channel_error(NS_FuncNameS);
         }
@@ -826,26 +829,27 @@ namespace LTSM {
             throw rfb_error(NS_FuncNameS);
         }
 
-        clientTrueColor = trueColor;
-        clientBigEndian = bigEndian;
-        clientPf = PixelFormat(bitsPerPixel, redMax, greenMax, blueMax, 0, redShift, greenShift, blueShift, 0);
+        setFlag(ClientFlags::TrueColor, trueColor);
+        setFlag(ClientFlags::BigEndian, bigEndian);
+        client_pf_ = PixelFormat(bitsPerPixel, redMax, greenMax, blueMax, 0, redShift, greenShift, blueShift, 0);
 
         Application::notice("{}: client pf - bpp: {}, depth: {}, bigendian: {}, red({:#010x}), green({:#010x}), blue({:#010x})",
                             NS_FuncNameV, bitsPerPixel, depth, (int) bigEndian,
-                            clientPf.rmask(), clientPf.gmask(), clientPf.bmask());
+                            client_pf_.rmask(), client_pf_.gmask(), client_pf_.bmask());
 
-        colourMap.clear();
-        serverRecvPixelFormatEvent(clientPf, clientBigEndian);
+        colour_map_.clear();
+        setFlag(ClientFlags::PixelFormatReceived);
 
+        serverRecvPixelFormatEvent(client_pf_, clientBigEndian());
         co_return;
     }
 
     bool RFB::ServerEncoder::clientIsBigEndian(void) const {
-        return clientBigEndian;
+        return clientBigEndian();
     }
 
     const PixelFormat & RFB::ServerEncoder::clientFormat(void) const {
-        return clientPf;
+        return client_pf_;
     }
 
     asio::awaitable<void> RFB::ServerEncoder::recvSetEncodingsAwait(void) {
@@ -858,7 +862,6 @@ namespace LTSM {
         Application::info("{}: encoding counts: {}", NS_FuncNameV, numEncodings);
 
         bool extendedClipboard = false;
-        bool continueUpdates = false;
         auto disabledEncodings = serverDisabledEncodings();
 
         std::vector<int> recvEncodings;
@@ -884,17 +887,27 @@ namespace LTSM {
                 case RFB::ENCODING_LTSM_TJPG:
                 case RFB::ENCODING_LTSM_H264:
                 case RFB::ENCODING_LTSM_MPEG4:
+                    setFlag(ClientFlags::LtsmSupported);
+                    break;
+
                 case RFB::ENCODING_LTSM_CURSOR:
-                    clientLtsmSupported = true;
+                    setFlag(ClientFlags::LtsmSupported|ClientFlags::UpdateCursorSupported);
                     break;
 
                 case RFB::ENCODING_LTSM_KEYB:
-                    clientLtsmSupported = true;
-                    clientLtsmKeyboard = true;
+                    setFlag(ClientFlags::LtsmSupported|ClientFlags::LtsmKeyboard);
+                    break;
+
+                case RFB::ENCODING_RICH_CURSOR:
+                    setFlag(ClientFlags::UpdateCursorSupported);
                     break;
 
                 case RFB::ENCODING_CONTINUOUS_UPDATES:
-                    continueUpdates = true;
+                    setFlag(ClientFlags::ContinueUpdateSupported);
+                    break;
+
+                case RFB::ENCODING_EXT_DESKTOP_SIZE:
+                    setFlag(ClientFlags::DesktopResizeSupported);
                     break;
 
                 case RFB::ENCODING_EXT_CLIPBOARD:
@@ -909,7 +922,7 @@ namespace LTSM {
             const char* name = RFB::encodingName(encoding);
 
             if(0 == std::strcmp(name, "unknown")) {
-                Application::info("{}: request encodings: {:#010x}", NS_FuncNameV, encoding);
+                Application::info("{}: request encodings: {:#010x}", NS_FuncNameV, static_cast<uint32_t>(encoding));
             } else {
                 Application::info("{}: request encodings: {}", NS_FuncNameV, RFB::encodingName(encoding));
             }
@@ -917,9 +930,9 @@ namespace LTSM {
 
         clientEncodings_.setPriority(recvEncodings);
 
-        if(continueUpdates) {
-            sendContinuousUpdates(true);
-        }
+	if(clientContinueUpdateSupported()) {
+	    sendContinuousUpdatesReply(true);
+	}
 
         if(extendedClipboard) {
             // The server must send a ServerCutText message with caps set on
@@ -958,7 +971,7 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::ServerEncoder::recvKeyCodeAwait(void) {
-        if(clientLtsmKeyboard) {
+        if(clientLtsmKeyboard()) {
             const bool pressed = co_await stream_->async_recv_byte();
             const uint16_t scancode = co_await stream_->async_recv_be16();
             const uint32_t keycode = co_await stream_->async_recv_be32();
@@ -1038,10 +1051,17 @@ namespace LTSM {
         reg.width = co_await stream_->async_recv_be16();
         reg.height = co_await stream_->async_recv_be16();
 
-        Application::info("{}: region: {}, enabled: {}", NS_FuncNameV, reg, enable);
-        continueUpdatesProcessed = enable;
+        if(clientContinueUpdateSupported()) {
+            Application::info("{}: region: {}, enabled: {}", NS_FuncNameV, reg, enable);
+            if(enable != clientContinueUpdateStarted()) {
+                setFlag(ClientFlags::ContinueUpdateStarted, enable);
+                setFlag(ClientFlags::ContinueUpdateStopping, !enable);
+                serverRecvSetContinuousUpdatesEvent(enable, reg);
+            }
+        } else {
+            Application::warning("{}: not supported", NS_FuncNameV);
+        }
 
-        serverRecvSetContinuousUpdatesEvent(enable, reg);
         co_return;
     }
 
@@ -1073,6 +1093,7 @@ namespace LTSM {
         }
 
         asio::co_spawn(xcb_strand_, [this, screens=std::move(screens)]() mutable -> asio::awaitable<void> {
+            co_await asio::post(xcb_strand_, asio::use_awaitable);
             co_await waitUpdateProcessAwait();
             serverRecvDesktopSizeEvent(std::move(screens));
             co_return;
@@ -1090,6 +1111,9 @@ namespace LTSM {
             });
         }
 #endif
+        if(clientLtsmSupported()) {
+            serverScreenUpdateRequest(XCB::Region{0,0, dsz.width, dsz.height});
+        }
     }
 
     void RFB::ServerEncoder::clientDisconnectedEvent(int display) {
@@ -1097,18 +1121,18 @@ namespace LTSM {
     }
 
     void RFB::ServerEncoder::sendColourMap(int first) {
-        Application::info("{}: first: {}, colour map length: {}", NS_FuncNameV, first, colourMap.size());
+        Application::info("{}: first: {}, colour map length: {}", NS_FuncNameV, first, colour_map_.size());
 
-        StreamBuf sb(6 + colourMap.size() * 6);
+        StreamBuf sb(6 + colour_map_.size() * 6);
         // RFB: 6.5.2
         sb.writeInt8(RFB::SERVER_SET_COLOURMAP).
             // padding
             writeInt8(0).
             // first color
             writeIntBE16(first).
-            writeIntBE16(colourMap.size());
+            writeIntBE16(colour_map_.size());
 
-        for(const auto & col : colourMap) {
+        for(const auto & col : colour_map_) {
             sb.writeIntBE16(col.r).
                 writeIntBE16(col.g).
                 writeIntBE16(col.b);
@@ -1153,15 +1177,13 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ServerEncoder::sendContinuousUpdates(bool enable) {
+    void RFB::ServerEncoder::sendContinuousUpdatesReply(bool enable) {
         // RFB: 6.5.5
         Application::info("{}: status: {}", NS_FuncNameV, (enable ? "enable" : "disable"));
         const uint8_t cmd = RFB::SERVER_CONTINUOUS_UPDATES;
         asyncSendBuf(std::span{&cmd, sizeof(cmd)});
 
-        asio::post(rfb_strand_, [this, enable]() {
-            continueUpdatesProcessed = enable;
-        });
+        resetFlag(ClientFlags::ContinueUpdateStopping);
     }
 
     void RFB::ServerEncoder::sendFrameBufferUpdate(const FrameBuffer & fb) {
@@ -1194,10 +1216,6 @@ namespace LTSM {
         }
 
         return "none";
-    }
-
-    bool RFB::ServerEncoder::isContinueUpdatesProcessed(void) const {
-        return continueUpdatesProcessed;
     }
 
     bool RFB::ServerEncoder::isClientSupportedEncoding(int enc) const {
@@ -1316,7 +1334,7 @@ namespace LTSM {
         Application::info("{}: status: {}, error: {}, size: {}",
                 NS_FuncNameV, statusCode, errorCode, desktopSize);
 
-        if(! isClientSupportedEncoding(RFB::ENCODING_EXT_DESKTOP_SIZE)) {
+        if(! clientDesktopResizeSupported()) {
             Application::error("{}: {}", NS_FuncNameV, "client not supported ExtDesktopResize encoding");
             throw rfb_error(NS_FuncNameS);
         }
@@ -1358,11 +1376,13 @@ namespace LTSM {
         Application::debug(DebugType::Rfb, "{}: region: {}, hot: {}",
                            NS_FuncNameV, reg, hot);
 
+        const bool curShow = (1 < reg.width && 1 < reg.height);
         Tools::StreamBitsPack bitmask;
 
-        const uint32_t clientAMask = ~(clientFormat().rmask() | clientFormat().gmask() | clientFormat().bmask());
-        const PixelFormat clientFormatAlpha(clientFormat().bitsPerPixel(),
-                                            clientFormat().rmask(), clientFormat().gmask(), clientFormat().bmask(), clientAMask);
+        // fixme test color cursors big/little
+        // tigervnc 1.15 RGBX32/BGRX32
+        // tigervnc 1.16.2 RGBX32/BGRX32
+        const auto cursorFormat = clientPixelFormatReceived() ? clientFormat() : RGBX32;
 
         // StreamBuf
         RFB::EncodePacket sb(256);
@@ -1376,42 +1396,46 @@ namespace LTSM {
             // region size
             writeIntBE16(hot.x).
             writeIntBE16(hot.y).
-            writeIntBE16(reg.width).
-            writeIntBE16(reg.height).
+            writeIntBE16(curShow ? reg.width : 0).
+            writeIntBE16(curShow ? reg.height : 0).
             // region type
             writeIntBE32(RFB::ENCODING_RICH_CURSOR);
 
-        for(int oy = 0; oy < reg.height; ++oy) {
-            for(int ox = 0; ox < reg.width; ++ox) {
-                auto pixel = fb.pixel(XCB::Point(ox, oy));
-                auto pixel2 = fb.pixelFormat().convertTo(pixel, clientFormatAlpha);
-                // part1: send pixels buf
-                sb.writeRawPixel(pixel2, clientFormat().bytePerPixel(), clientIsBigEndian());
-                bitmask.pushBit(fb.pixelFormat().alpha(pixel) == fb.pixelFormat().amax());
+        if(curShow) {
+            for(int oy = 0; oy < reg.height; ++oy) {
+                for(int ox = 0; ox < reg.width; ++ox) {
+                    auto pixel = fb.pixel(XCB::Point(ox, oy));
+                    auto pixel2 = cursorFormat.convertFrom(serverFormat(), pixel);
+                    // part1: send pixels buf
+                    sb.writeRawPixel(pixel2, cursorFormat.bytePerPixel(), clientIsBigEndian());
+                    bitmask.pushBit(fb.pixelFormat().alpha(pixel) == fb.pixelFormat().amax());
+                }
+
+                bitmask.pushAlign();
             }
 
-            bitmask.pushAlign();
-        }
+            // The bitmask consists of left-to-right, top-to-bottom scanlines,
+            // where each scanline is padded to a whole number of bytes floor((width + 7) / 8
+            // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#cursor-pseudo-encoding
+            size_t bitmaskSize = std::floor((reg.width + 7) / 8) * reg.height;
+            const std::vector<uint8_t> & bitmaskBuf = bitmask.toVector();
 
-        // The bitmask consists of left-to-right, top-to-bottom scanlines,
-        // where each scanline is padded to a whole number of bytes floor((width + 7) / 8
-        // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#cursor-pseudo-encoding
-        size_t bitmaskSize = std::floor((reg.width + 7) / 8) * reg.height;
-        const std::vector<uint8_t> & bitmaskBuf = bitmask.toVector();
-
-        if(bitmaskSize != bitmaskBuf.size()) {
-            Application::error("{}: bitmask missmatch, buf size: {}, bitmask size: {}", NS_FuncNameV, bitmaskBuf.size(),
+            if(bitmaskSize != bitmaskBuf.size()) {
+                Application::error("{}: bitmask missmatch, buf size: {}, bitmask size: {}", NS_FuncNameV, bitmaskBuf.size(),
                                bitmaskSize);
-            throw rfb_error(NS_FuncNameS);
+                throw rfb_error(NS_FuncNameS);
+            }
+
+            sb.write(bitmaskBuf);
         }
 
-        sb.write(bitmaskBuf);
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
     void RFB::ServerEncoder::sendEncodingLtsmCursor(uint32_t id, const XCB::Point & hot, const XCB::Size & cur, std::span<const uint8_t> pixels) {
         Application::debug(DebugType::Rfb, "{}: size: {}, hot: {}", NS_FuncNameV, cur, hot);
 
+        const bool curShow = (1 < cur.width && 1 < cur.height);
         StreamBuf sb(24 + pixels.size() / 3);
         // LTSM proto
         sb.writeInt8(RFB::SERVER_FB_UPDATE).
@@ -1421,27 +1445,29 @@ namespace LTSM {
             writeIntBE16(1).
             writeIntBE16(hot.x).
             writeIntBE16(hot.y).
-            writeIntBE16(cur.width).
-            writeIntBE16(cur.height).
+            writeIntBE16(curShow ? cur.width : 0).
+            writeIntBE16(curShow ? cur.height : 0).
             writeIntBE32(ENCODING_LTSM_CURSOR);
         // cursor id
         sb.writeIntBE32(id);
 
-        // cursor rgba data
-        if(pixels.empty()) {
-            sb.writeIntBE32(0);
-        } else {
-            try {
-                auto zlib = Tools::zlibCompress(pixels);
-                // raw size
-                sb.writeIntBE32(pixels.size()).
-                    // compress size
-                    writeIntBE32(zlib.size()).
-                    // compress data
-                    write(zlib);
-            } catch(const std::exception & err) {
-                Application::error("{}: exception: `{}'", NS_FuncNameV, err.what());
+        if(curShow) {
+            // cursor rgba data
+            if(pixels.empty()) {
                 sb.writeIntBE32(0);
+            } else {
+                try {
+                    auto zlib = Tools::zlibCompress(pixels);
+                    // raw size
+                    sb.writeIntBE32(pixels.size()).
+                        // compress size
+                        writeIntBE32(zlib.size()).
+                        // compress data
+                        write(zlib);
+                } catch(const std::exception & err) {
+                    Application::error("{}: exception: `{}'", NS_FuncNameV, err.what());
+                    sb.writeIntBE32(0);
+                }
             }
         }
 
@@ -1491,14 +1517,6 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    bool RFB::ServerEncoder::isClientLtsmSupported(void) const {
-        return clientLtsmSupported;
-    }
-
-    bool RFB::ServerEncoder::isClientLtsmKeyboard(void) const {
-        return clientLtsmKeyboard;
-    }
-
     bool RFB::ServerEncoder::isEncoderFFmpeg(void) const {
         if(encoder_) {
             switch(encoder_->getType()) {
@@ -1513,7 +1531,7 @@ namespace LTSM {
     }
 
     void RFB::ServerEncoder::sendLtsmChannelDataPriv(CID channel, std::vector<uint8_t>&& buf) {
-        if(! clientLtsmSupported) {
+        if(! clientLtsmSupported()) {
             return;
         }
 

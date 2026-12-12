@@ -40,15 +40,14 @@ using namespace boost;
 namespace LTSM {
     class SDL2X11 : protected XCB::RootDisplay, protected SDL::Window, public XCB::SelectionSource, public XCB::SelectionRecipient {
         asio::io_context ioc_;
-        boost::asio::signal_set signals_{ioc_};
+        asio::signal_set signals_{ioc_};
         asio::strand<boost::asio::any_io_executor> sdl_strand_{ioc_.get_executor()};
         asio::strand<boost::asio::any_io_executor> x11_strand_{ioc_.get_executor()};
+        asio::steady_timer render_loop_{sdl_strand_};
         asio::cancellation_signal sdl_cancel_;
         asio::cancellation_signal x11_cancel_;
 
-        XCB::Region damage_;
         XCB::ShmIdShared shm_;
-
         SDL::Clipboard clip_;
 
       public:
@@ -69,13 +68,8 @@ namespace LTSM {
                 }
         */
 
-        void xcbDamageNotifyEvent(const xcb_rectangle_t & rt, uint8_t level) override {
-            damage_.join(rt.x, rt.y, rt.width, rt.height);
-        }
-
         void xcbRandrScreenChangedEvent(const XCB::Size & dsz, const xcb_randr_notify_event_t & ne) override {
             SDL::Window::resize(dsz);
-            damage_.assign(0, 0, dsz.width, dsz.height);
         }
 
         void xcbXkbGroupChangedEvent(int group) override {
@@ -274,20 +268,20 @@ namespace LTSM {
                     Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
                 }
                 asio::post(ioc_, std::bind(&SDL2X11::stop, this));
+            } catch(const std::exception& err) {
+                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+                asio::post(ioc_, std::bind(&SDL2X11::stop, this));
             }
         }
 
-        asio::awaitable<void> renderProcess(void) {
-            co_await asio::dispatch(x11_strand_, asio::use_awaitable);
+        void renderProcess(const xcb_rectangle_t& reg) {
             const size_t bytePerPixel = bitsPerPixel() >> 3;
 
-            if(auto reply = copyRootImageRegion(damage_)) {
-                const size_t alignRowBytes = reply->size() > (damage_.width * damage_.height * bytePerPixel) ?
-                                                     reply->size() / damage_.height - damage_.width * bytePerPixel : 0;
+            if(auto reply = XCB::RootDisplay::copyRootImageRegion(reg)) {
+                const size_t alignRowBytes = reply->size() > (reg.width * reg.height * bytePerPixel) ?
+                                                     reply->size() / reg.height - reg.width * bytePerPixel : 0;
 
-                co_await asio::dispatch(sdl_strand_, asio::use_awaitable);
-
-                SDL_Rect dstrt = { damage_.x, damage_.y, damage_.width, damage_.height };
+                SDL_Rect dstrt = { reg.x, reg.y, reg.width, reg.height };
                 auto format = SDL_MasksToPixelFormatEnum(reply->bitsPerPixel(), reply->rmask, reply->gmask, reply->bmask, 0);
 
                 if(SDL_PIXELFORMAT_UNKNOWN == format) {
@@ -295,13 +289,35 @@ namespace LTSM {
                     throw system::system_error(asio::error::operation_aborted);
                 }
 
-                auto tx = createTexture(damage_.toSize(), SDL_TEXTUREACCESS_STATIC, format);
-                tx.updateRect(nullptr, reply->data(), damage_.width * bytePerPixel + alignRowBytes);
+                auto tx = createTexture(XCB::Size(reg.width, reg.height), SDL_TEXTUREACCESS_STATIC, format);
+                tx.updateRect(nullptr, reply->data(), reg.width * bytePerPixel + alignRowBytes);
 
                 renderTexture(tx.get(), nullptr, nullptr, & dstrt);
                 renderPresent();
+            }
+        }
 
-                co_await asio::dispatch(x11_strand_, asio::use_awaitable);
+        asio::awaitable<void> renderLoop(void) {
+            const auto fps = 16;
+            const auto delay = std::chrono::microseconds(1000000 / fps);
+
+            try {
+                for(;;) {
+                    render_loop_.expires_after(delay);
+                    co_await render_loop_.async_wait(asio::use_awaitable);
+
+                    for(const auto& rt: XCB::RootDisplay::fetchDamageRegions()) {
+                        renderProcess(rt);
+                    }
+                }
+            } catch(const system::system_error& err) {
+                if(auto ec = err.code(); ec != asio::error::operation_aborted) {
+                    Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
+                }
+                asio::post(ioc_, std::bind(&SDL2X11::stop, this));
+            } catch(const std::exception& err) {
+                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+                asio::post(ioc_, std::bind(&SDL2X11::stop, this));
             }
         }
 
@@ -321,19 +337,14 @@ namespace LTSM {
                     while(auto ev = XCB::RootDisplay::pollEvent()) {
                         std::this_thread::yield();
                     }
-
-                    if(damage_.isEmpty()) {
-                        continue;
-                    }
-
-                    co_await renderProcess();
-                    XCB::RootDisplay::rootDamageSubtrack(damage_);
-                    damage_.reset();
                 }
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
                 }
+                asio::post(ioc_, std::bind(&SDL2X11::stop, this));
+            } catch(const std::exception& err) {
+                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
                 asio::post(ioc_, std::bind(&SDL2X11::stop, this));
             }
 
@@ -355,13 +366,17 @@ namespace LTSM {
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
+                }
+            } catch(const std::exception& err) {
+                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+                asio::post(ioc_, std::bind(&SDL2X11::stop, this));
             }
         }
-    }
 
         void stop(void) {
             sdl_cancel_.emit(asio::cancellation_type::terminal);
             x11_cancel_.emit(asio::cancellation_type::terminal);
+            render_loop_.cancel();
             signals_.cancel();
         }
 
@@ -374,6 +389,8 @@ namespace LTSM {
 
             asio::co_spawn(x11_strand_, x11EventsLoop(),
                 asio::bind_cancellation_slot(x11_cancel_.slot(), asio::detached));
+
+            asio::co_spawn(sdl_strand_, renderLoop(), asio::detached);
 
             // initial selection
             asio::post(x11_strand_, std::bind(&SDL2X11::selectionChangedEvent, this));

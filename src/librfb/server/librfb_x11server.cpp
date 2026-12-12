@@ -43,29 +43,11 @@ namespace LTSM {
     }
 
     void RFB::X11Server::xcbFixesCursorChangedEvent(uint32_t cursor_serial) {
-        clientUpdateCursorSerial_.store(cursor_serial);
-    }
-
-    void RFB::X11Server::xcbDamageNotifyEvent(const xcb_rectangle_t & rt, uint8_t level) {
-        if(damagePool_.write_available()) {
-            damagePool_.push(rt);
+        if(clientUpdateCursorSupported()) {
+            clientUpdateCursorSerial_.store(cursor_serial);
         } else {
-            Application::debug(DebugType::X11Srv, "{}: damage pool is full, shrinking...", NS_FuncNameV);
-            XCB::Region res;
-            damagePool_.consume_all([&res](const auto& rt) {
-                res.join(rt.x, rt.y, rt.width, rt.height);
-            });
-            damagePool_.push(xcb_rectangle_t{res.x, res.y, res.width, res.height});
+            Application::warning("{}: CursorUpdate not supported", NS_FuncNameV);
         }
-    }
-
-    XCB::Region RFB::X11Server::joinAllDamages(void) {
-        XCB::Region res;
-        // get all damages
-        damagePool_.consume_all([&res](const auto& rt) {
-            res.join(rt.x, rt.y, rt.width, rt.height);
-        });
-        return res;
     }
 
     void RFB::X11Server::xcbDisplayConnectedEvent(void) {
@@ -86,7 +68,7 @@ namespace LTSM {
 
     void RFB::X11Server::xcbRandrScreenSetSizeEvent(const XCB::Size & wsz) {
         Application::info("{}: size: {}", NS_FuncNameV, wsz);
-        displayResizeProcessed_ = true;
+        setFlag(ServerFlags::DesktopResizeProcessed);
     }
 
     void RFB::X11Server::xcbRandrScreenChangedEvent(const XCB::Size & wsz, const xcb_randr_notify_event_t & notify) {
@@ -97,25 +79,25 @@ namespace LTSM {
         asio::co_spawn(rfb_strand(), [this, wsz, notify]() -> asio::awaitable<void> {
             xcbShmInit(0, & wsz);
 
-            displayResizeProcessed_ = false;
+            resetFlag(ServerFlags::DesktopResizeProcessed);
             serverDisplayResizedEvent(wsz);
 
-            if(isClientSupportedEncoding(ENCODING_EXT_DESKTOP_SIZE)) {
-                auto status = randrSequence_ == notify.sequence ?
+            if(clientDesktopResizeSupported()) {
+                auto status = randrSequence_.load() == notify.sequence ?
                           RFB::DesktopResizeStatus::ClientSide : RFB::DesktopResizeStatus::ServerRuntime;
 
                 if(status == RFB::DesktopResizeStatus::ServerRuntime) {
                     sendEncodingDesktopResize(status, RFB::DesktopResizeError::NoError, wsz);
                     displayResizeEvent(wsz);
-                } else if(displayResizeNegotiation_) {
+                } else if(clientDesktopResizeNegotiation()) {
                     // clientSide
                     sendEncodingDesktopResize(status, RFB::DesktopResizeError::NoError, wsz);
                     displayResizeEvent(wsz);
-                    displayResizeNegotiation_ = false;
+                    resetFlag(ClientFlags::DesktopResizeNegotiation);
                 }
             }
 
-            // FIME check it
+            // FIXME check it
             auto ex = co_await asio::this_coro::executor;
             asio::steady_timer tm_delay{ex, 100ms};
             co_await tm_delay.async_wait(asio::use_awaitable);
@@ -166,6 +148,7 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::X11Server::xcbEventsLoop(void) {
+        co_await asio::post(xcb_strand(), asio::use_awaitable);
         try {
             auto ex = co_await asio::this_coro::executor;
             asio::posix::stream_descriptor sd{ex};
@@ -219,6 +202,7 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::X11Server::rfbSendMessagesAwait(void) {
+        co_await asio::post(rfb_strand(), asio::use_awaitable);
         try {
             for(;;) {
                 co_await sendQueueAwait();
@@ -236,6 +220,7 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::X11Server::rfbRecvMessagesAwait(void) {
+        co_await asio::post(rfb_strand(), asio::use_awaitable);
         try {
             Application::debug(DebugType::Rfb, "{}: wait remote messages...", NS_FuncNameV);
             for(;;) {
@@ -254,10 +239,22 @@ namespace LTSM {
         co_return;
     }
 
-    asio::awaitable<void> RFB::X11Server::serverUpdateLoop(void) {
+    asio::awaitable<void> RFB::X11Server::minFpsHandler(void) {
+        co_await asio::post(xcb_strand(), asio::use_awaitable);
+        const auto fpsMin = frameRateOption();
+        const auto delay = std::chrono::microseconds(1000000 / (fpsMin ? fpsMin : 10));
+
         try {
             for(;;) {
-                co_await serverUpdateProcess();
+                force_update_.expires_after(delay);
+                co_await force_update_.async_wait(asio::use_awaitable);
+
+                if(xcbAllowMessages()) {
+                    sendUpdateFb();
+                } else {
+                    force_update_.expires_after(delay);
+                    co_await force_update_.async_wait(asio::use_awaitable);
+                }
             }
         } catch(const system::system_error& err) {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
@@ -268,94 +265,60 @@ namespace LTSM {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
             stop();
         }
-
-        co_return;
     }
 
-    asio::awaitable<void> RFB::X11Server::serverUpdateProcess(void) {
-        if(!fullscreenUpdateReq_ && (isEncoderFFmpeg() || xcbNoDamageOption())) {
-            fullscreenUpdateReq_ = true;
+    void RFB::X11Server::sendUpdateFb(void) {
+        if(clientDesktopResizeNegotiation() || serverDesktopResizeProcessed()) {
+            return;
         }
 
-        auto ex = co_await asio::this_coro::executor;
-        XCB::Region clientRect = XCB::Rectangle(clientRegion_.load());
-
-        if(displayResizeProcessed_ ||
-            displayResizeNegotiation_ || clientRect.isEmpty()) {
-                // perhaps next time...
-                asio::steady_timer timer_update{ex, 50ms};
-                co_await timer_update.async_wait(asio::use_awaitable);
-                co_return;
+        if(uint32_t cursor_serial = clientUpdateCursorSerial_.exchange(0)) {
+            sendUpdateCursor(cursor_serial);
         }
 
-        if(! fpsMinAction_) {
-            // video and nodamage strong calc fps from fpsMin
-            if(isEncoderFFmpeg() || xcbNoDamageOption()) {
-                asio::steady_timer timer_update{ex, 1ms};
-                co_await timer_update.async_wait(asio::use_awaitable);
-                co_return;
+        // ContinueUpdate
+        if(clientContinueUpdateSupported()) {
+            if(clientContinueUpdateStopping()) {
+                sendContinuousUpdatesReply(false);
             }
 
-            // max fps: wait timeout
-            const std::chrono::microseconds frameDuration(1000000 / fpsMax_);
-            const auto delayDuration = (frameTimePoint_ + frameDuration) - std::chrono::steady_clock::now();
-
-            if(0 < delayDuration.count()) {
-                asio::steady_timer timer_update{ex, delayDuration};
-                co_await timer_update.async_wait(asio::use_awaitable);
-            }
-
-            // continue iteration
-            const bool notUpdateNeed = !fullscreenUpdateReq_ && damagePool_.empty();
-            if(notUpdateNeed) {
-                // perhaps next time...
-                asio::steady_timer timer_update{ex, 10ms};
-                co_await timer_update.async_wait(asio::use_awaitable);
-                co_return;
-            }
-        }
-
-        // set frame point
-        auto now = std::chrono::steady_clock::now();
-        Application::trace(DebugType::X11Srv, "{}: sleep delay: {}ms",
-            NS_FuncNameV, std::chrono::duration_cast<std::chrono::milliseconds>(now - frameTimePoint_).count());
-
-        frameTimePoint_ = std::move(now);
-        fpsMinAction_ = false;
-
-        const auto serverRect = XCB::Rectangle(serverRegion_.load());
-        XCB::Region damageRect = joinAllDamages();
-
-        if(fullscreenUpdateReq_) {
-            damageRect = serverRect;
-            fullscreenUpdateReq_ = false;
-        } else {
-            // fix out of screen
-            damageRect = serverRect.intersected(damageRect.align(4));
-
-            if(damageRect.isEmpty()) {
-                co_return;
-            }
-        }
-
-        if(clientRect != serverRect) {
-            damageRect = clientRect.intersected(damageRect);
-        }
-
-        if(xcbAllowMessages()) {
-            sendUpdateScreen(damageRect);
-
-            if(clientUpdateCursor_) {
-                if(auto cursor_serial = clientUpdateCursorSerial_.load()) {
-                    clientUpdateCursorSerial_.store(0);
-                    sendUpdateCursor(cursor_serial);
+            if(clientContinueUpdateStarted()) {
+                const auto serverRect = XCB::Rectangle(serverRegion_.load());
+                const auto clientRect = serverRect.intersected(XCB::Rectangle(continueUpdateRegion_.load()));
+                for(const auto& rt: XCB::RootDisplay::fetchDamageRegions()) {
+                    sendUpdateScreen(clientRect.intersected(XCB::Region{rt.x, rt.y, rt.width, rt.height}));
                 }
             }
         }
 
-        co_return;
-    }
+        if(clientLtsmSupported()) {
+            const auto serverRect = XCB::Rectangle(serverRegion_.load());
+            const auto clientRect = serverRect.intersected(XCB::Rectangle(clientRegion_.load()));
 
+            if(isEncoderFFmpeg() || xcbNoDamageOption() || clientFullUpdate()) {
+                resetFlag(ClientFlags::FullUpdate);
+                sendUpdateScreen(clientRect);
+            } else {
+                for(const auto& rt: XCB::RootDisplay::fetchDamageRegions()) {
+                    sendUpdateScreen(clientRect.intersected(XCB::Region{rt.x, rt.y, rt.width, rt.height}));
+                }
+            }
+        } else {
+            // FullUpdate/IncrementalUpdate
+            const auto serverRect = XCB::Rectangle(serverRegion_.load());
+            const auto clientRect = serverRect.intersected(XCB::Rectangle(clientRegion_.exchange(xcb_rectangle_t{})));
+
+            if(clientFullUpdate()) {
+                resetFlag(ClientFlags::FullUpdate);
+                sendUpdateScreen(clientRect);
+            } else if(clientIncrementalUpdate()) {
+                for(const auto& rt: XCB::RootDisplay::fetchDamageRegions()) {
+                    sendUpdateScreen(clientRect.intersected(XCB::Region{rt.x, rt.y, rt.width, rt.height}));
+                }
+            }
+        }
+    }
+    
     uint16_t RFB::X11Server::xcbDisplayDepth(void) const {
         return XCB::RootDisplay::depth();
     }
@@ -369,14 +332,14 @@ namespace LTSM {
     }
 
     void RFB::X11Server::serverScreenUpdateRequest(void) {
-        fullscreenUpdateReq_ = true;
+        setFlag(ClientFlags::FullUpdate);
     }
 
     void RFB::X11Server::serverScreenUpdateRequest(const XCB::Region & reg) {
-        if(xcbAllowMessages() && ! xcbNoDamageOption()) {
-            asio::dispatch(xcb_strand(), [this, reg]() {
-                XCB::RootDisplay::rootDamageAddRegion(reg);
-            });
+        if(xcbNoDamageOption()) {
+            setFlag(ClientFlags::FullUpdate);
+        } else if(xcbAllowMessages()) {
+            RootDisplay::rootDamageAddRegion(reg);
         }
     }
 
@@ -393,7 +356,7 @@ namespace LTSM {
         int protover = co_await serverHandshakeVersionAwait();
 
         if(protover == 0) {
-            rfbStartingCode_ = EXIT_FAILURE;
+            rfbExitCode_ = EXIT_FAILURE;
             co_return;
         }
 
@@ -402,7 +365,7 @@ namespace LTSM {
         // RFB 6.1.2 security
         const auto secInfo = rfbSecurityInfo();
         if(bool valid = co_await serverSecurityInitAwait(protover, secInfo); !valid) {
-            rfbStartingCode_ = EXIT_FAILURE;
+            rfbExitCode_ = EXIT_FAILURE;
             co_return;
         }
 
@@ -438,35 +401,18 @@ namespace LTSM {
         asio::co_spawn(xcb_strand(), xcbEventsLoop(),
             asio::bind_cancellation_slot(xcb_cancel_.slot(), asio::detached));
 
-        asio::co_spawn(rfb_strand(), serverUpdateLoop(),
+        asio::co_spawn(xcb_strand(), minFpsHandler(),
             asio::bind_cancellation_slot(srv_cancel_.slot(), asio::detached));
 
-        force_update_.expires_after(100ms);
-        force_update_.async_wait(std::bind(&X11Server::minFpsHandler, this, std::placeholders::_1));
-
         co_return;
-    }
-
-    void RFB::X11Server::minFpsHandler(const system::error_code& ec) {
-        if(ec) {
-            return;
-        }
-
-        if(auto fpsMin = frameRateOption()) {
-            fpsMinAction_ = true;
-            force_update_.expires_after(std::chrono::microseconds(1000000 / fpsMin));
-        } else {
-            force_update_.expires_after(200ms);
-        }
-        force_update_.async_wait(std::bind(&X11Server::minFpsHandler, this, std::placeholders::_1));
     }
 
     /* Connector::X11Server */
     asio::awaitable<int> RFB::X11Server::rfbCommunicationAwait(void) {
         serverSelectEncodings();
-        rfbStartingCode_ = EXIT_SUCCESS;
+        rfbExitCode_ = EXIT_SUCCESS;
         co_await rfbStart();
-        co_return rfbStartingCode_;
+        co_return rfbExitCode_;
     }
 
     void RFB::X11Server::serverRecvPixelFormatEvent(const PixelFormat &, bool bigEndian) {
@@ -479,15 +425,12 @@ namespace LTSM {
         serverSelectEncodings();
         serverEncodingsEvent();
 
-        if(isClientSupportedEncoding(ENCODING_EXT_DESKTOP_SIZE) && rfbDesktopResizeEnabled()) {
+        if(clientDesktopResizeSupported() && serverDesktopResizeSupported()) {
             const auto dsz = xcbDisplaySize();
             sendEncodingDesktopResize(RFB::DesktopResizeStatus::ServerRuntime,
 							RFB::DesktopResizeError::NoError, dsz);
 	    return;
         }
-
-        clientUpdateCursor_ = isClientSupportedEncoding(ENCODING_LTSM_CURSOR) ||
-            isClientSupportedEncoding(ENCODING_RICH_CURSOR);
     }
 
     void RFB::X11Server::serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) {
@@ -497,7 +440,7 @@ namespace LTSM {
 
         auto keysym = keycode;
 
-        if(isClientLtsmKeyboard()) {
+        if(clientLtsmKeyboard()) {
             auto x11sym = SDL::Window::convertScanCodeToKeySym(static_cast<SDL_Scancode>(scancode));
 
             if(x11sym) {
@@ -758,23 +701,10 @@ namespace LTSM {
     }
 
     void RFB::X11Server::serverRecvFBUpdateEvent(bool incremental, const XCB::Region & reg) {
-        // rfb context
-        if(! xcbAllowMessages()) {
-            fullscreenUpdateReq_ = true;
-            return;
-        }
+        setFlag(ClientFlags::FullUpdate, !incremental);
+        setFlag(ClientFlags::IncrementalUpdate, incremental);
 
-        if(incremental && isContinueUpdatesProcessed()) {
-            // skipped FramebufferUpdateRequest
-            // ref: https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#enablecontinuousupdates
-            clientRegion_.store(xcb_rectangle_t{});
-        } else {
-            clientRegion_.store(xcb_rectangle_t{reg.x, reg.y, reg.width, reg.height});
-        }
-
-        if(! incremental) {
-            fullscreenUpdateReq_ = true;
-        }
+        clientRegion_.store(xcb_rectangle_t{reg.x, reg.y, reg.width, reg.height});
     }
 
     void RFB::X11Server::serverRecvDesktopSizeEvent(std::vector<RFB::ScreenInfo>&& screens) {
@@ -797,15 +727,16 @@ namespace LTSM {
         } else if(dsz == desktop.toSize()) {
             sendEncodingDesktopResize(RFB::DesktopResizeStatus::ClientSide, RFB::DesktopResizeError::NoError, dsz);
         } else {
-            displayResizeNegotiation_ = true;
+            setFlag(ClientFlags::DesktopResizeNegotiation);
             uint16_t sequence = 0;
             if(XCB::RootDisplay::setRandrScreenSize(desktop.toSize(), & sequence)) {
-                randrSequence_ = sequence;
+                randrSequence_.store(sequence);
             } else {
                 sendEncodingDesktopResize(RFB::DesktopResizeStatus::ClientSide, RFB::DesktopResizeError::OutOfResources, dsz);
-                displayResizeNegotiation_ = false;
-                displayResizeProcessed_ = false;
-                randrSequence_ = 0;
+                const auto flag = static_cast<uint32_t>(ClientFlags::DesktopResizeNegotiation) |
+                    static_cast<uint32_t>(ServerFlags::DesktopResizeProcessed);
+                resetFlag(flag);
+                randrSequence_.store(0);
             }
         }
     }
@@ -818,7 +749,7 @@ namespace LTSM {
     }
 
     void RFB::X11Server::sendUpdateCursor(uint32_t cursorId) {
-        if(isClientSupportedEncoding(RFB::ENCODING_LTSM_CURSOR)) {
+        if(clientLtsmCursor()) {
             if(auto it = cursorsCache_.find(cursorId); it != cursorsCache_.end()) {
                 const auto& rt = it->second;
                 sendEncodingLtsmCursor(cursorId, rt.topLeft(), rt.toSize(), {});
@@ -840,7 +771,7 @@ namespace LTSM {
                     const auto cursorHot = XCB::Point(reply->xhot, reply->yhot);
                     const auto cursorSize = XCB::Size(reply->width, reply->height);
                     // priority LTSM cursors
-                    if(isClientSupportedEncoding(RFB::ENCODING_LTSM_CURSOR)) {
+                    if(clientLtsmCursor()) {
                         sendEncodingLtsmCursor(cursorId, cursorHot, cursorSize, std::span{ptr, dataSize * sizeof(uint32_t)});
                         cursorsCache_.emplace(cursorId, XCB::Region(cursorHot, cursorSize));
                     } else {
@@ -858,12 +789,6 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Server::serverSendFBUpdateEvent(const XCB::Region & reg) const {
-        if(! xcbNoDamageOption()) {
-            XCB::RootDisplay::rootDamageSubtrack(reg);
-        }
-    }
-
     void RFB::X11Server::xcbShmInit(uid_t uid, const XCB::Size* psz) {
         if(auto ext = static_cast<const XCB::ModuleShm*>(XCB::RootDisplay::getExtension(XCB::Module::SHM))) {
             auto dsz = XCB::RootDisplay::size();
@@ -873,7 +798,7 @@ namespace LTSM {
                 dsz = *psz;
             }
 
-            auto bpp = XCB::RootDisplay::bitsPerPixel() >> 3;
+            auto bpp = static_cast<uint32_t>(XCB::RootDisplay::bitsPerPixel()) >> 3;
             size_t shmsz = dsz.width * dsz.height * bpp;
 
             if(! shm || shm->owner != uid || shm->size < shmsz) {
@@ -910,9 +835,6 @@ namespace LTSM {
     }
 
     void RFB::X11Server::serverRecvSetContinuousUpdatesEvent(bool enable, const XCB::Region & reg) {
-        clientRegion_.store(xcb_rectangle_t{reg.x, reg.y, reg.width, reg.height});
-        if(enable) {
-            serverScreenUpdateRequest(reg);
-        }
+        continueUpdateRegion_.store(xcb_rectangle_t{reg.x, reg.y, reg.width, reg.height});
     }
 }

@@ -375,7 +375,7 @@ namespace LTSM {
             xcb_drawable_t win = 0;
             xcb_damage_damage_t xid = 0;
 
-            explicit ModuleWindowDamage(const ConnectionShared &, xcb_drawable_t win);
+            explicit ModuleWindowDamage(const ConnectionShared &, xcb_drawable_t win, xcb_damage_report_level_t level);
             ~ModuleWindowDamage();
 
             bool addRegion(const xcb_rectangle_t &) const;
@@ -384,6 +384,15 @@ namespace LTSM {
 
             bool subtrackRegion(const xcb_rectangle_t &) const;
             bool subtrackRegion(const Region &) const;
+        };
+
+        struct  ModuleWinFixesDamage : public ModuleWindowDamage {
+            XCB::FixesRegionIdPtr fixes;
+
+            explicit ModuleWinFixesDamage(const ConnectionShared & ptr, xcb_drawable_t win, XCB::FixesRegionIdPtr);
+            ~ModuleWinFixesDamage() = default;
+
+            std::vector<xcb_rectangle_t> fetchDamageRegions(void) const;
         };
 
         struct ModuleTest : ModuleExtension {
@@ -686,21 +695,19 @@ namespace LTSM {
           protected:
             std::unique_ptr<ModuleShm> _modShm;
             std::unique_ptr<ModuleWindowFixes> _modWinFixes;
-            std::unique_ptr<ModuleWindowDamage> _modWinDamage;
             std::unique_ptr<ModuleTest> _modTest;
             std::unique_ptr<ModuleRandr> _modRandr;
             std::unique_ptr<ModuleXkb> _modXkb;
             std::unique_ptr<ModulePasteSelection> _modSelectionPaste;
             std::unique_ptr<ModuleCopySelection> _modSelectionCopy;
+            std::unique_ptr<ModuleWinFixesDamage> _modWinFixesDamage;
 
             xcb_screen_t* _screen = nullptr;
             xcb_format_t* _format = nullptr;
             xcb_visualtype_t* _visual = nullptr;
 
           protected:
-
             const ModuleExtension* getExtensionConst(const Module &) const;
-            bool createFullScreenDamage(void);
 
             bool isDamageNotify(const GenericEvent &) const;
             bool isXFixesSelectionNotify(const GenericEvent &) const;
@@ -737,7 +744,6 @@ namespace LTSM {
             // root display events
             virtual void xcbDisplayConnectedEvent(void) { /*default empty */ }
             virtual void xcbFixesCursorChangedEvent(uint32_t) { /*default empty */ }
-            virtual void xcbDamageNotifyEvent(const xcb_rectangle_t &, uint8_t level) { /*default empty */ }
             virtual void xcbRandrScreenSetSizeEvent(const Size &) { /*default empty */ }
             virtual void xcbRandrScreenChangedEvent(const Size &, const xcb_randr_notify_event_t &) { /*default empty */ }
             virtual void xcbXkbGroupChangedEvent(int) { /*default empty */ }
@@ -747,6 +753,7 @@ namespace LTSM {
             void fillRegion(uint8_t r, uint8_t g, uint8_t b, const Region &);
             void fillBackground(uint8_t r, uint8_t g, uint8_t b);
 
+            PixmapInfoReply copyRootImageRegion(const xcb_rectangle_t &, ShmIdShared = nullptr) const;
             PixmapInfoReply copyRootImageRegion(const Region &, ShmIdShared = nullptr) const;
 
             xcb_keycode_t keysymToKeycode(xcb_keysym_t) const;
@@ -755,6 +762,7 @@ namespace LTSM {
             std::pair<xcb_keycode_t, int> keysymToKeycodeGroup(xcb_keysym_t keysym) const;
             xcb_keysym_t keycodeGroupToKeysym(xcb_keycode_t, int group, bool shifted = false) const;
 
+            std::vector<xcb_rectangle_t> fetchDamageRegions(void) const;
             bool rootDamageAddRegion(const Region &);
             bool rootDamageAddRegions(const xcb_rectangle_t*, size_t);
             bool rootDamageSubtrack(const Region &) const;

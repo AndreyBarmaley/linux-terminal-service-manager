@@ -28,8 +28,6 @@
 #include <atomic>
 #include <mutex>
 
-#include <boost/lockfree/spsc_queue.hpp>
-
 #include "librfb_server.h"
 
 namespace LTSM {
@@ -47,26 +45,20 @@ namespace LTSM {
             boost::asio::steady_timer force_update_;
             boost::asio::steady_timer clipboard_ready_;
 
-	    boost::lockfree::spsc_queue<xcb_rectangle_t, boost::lockfree::capacity<32>> damagePool_;
             std::chrono::time_point<std::chrono::steady_clock> frameTimePoint_;
 
             std::atomic<xcb_rectangle_t> serverRegion_;
             std::atomic<xcb_rectangle_t> clientRegion_;
+            std::atomic<xcb_rectangle_t> continueUpdateRegion_;
 
-            std::atomic<bool> clientUpdateCursor_{false};
+            std::atomic<uint16_t> randrSequence_{0};
             std::atomic<uint32_t> clientUpdateCursorSerial_{0};
             std::unordered_map<uint32_t, XCB::Region> cursorsCache_;
-
-            std::atomic<bool> displayResizeNegotiation_{false};
-            std::atomic<bool> displayResizeProcessed_{false};
-            std::atomic<bool> fullscreenUpdateReq_{false};
-            std::atomic<bool> fpsMinAction_{false};
 
             XCB::ShmIdShared shm;
 
             int pressedMask_ = 0;
-            int randrSequence_ = 0;
-            int rfbStartingCode_ = 0;
+            int rfbExitCode_ = 0;
 	    const uint32_t fpsMax_ = 22;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;
@@ -74,11 +66,9 @@ namespace LTSM {
           protected:
             boost::asio::awaitable<void> rfbStart(void);
             void rfbStop(void);
-            void minFpsHandler(const boost::system::error_code&);
 
             // root display
             void xcbFixesCursorChangedEvent(uint32_t cursor_serial) override;
-            void xcbDamageNotifyEvent(const xcb_rectangle_t &, uint8_t level) override;
             void xcbRandrScreenChangedEvent(const XCB::Size &, const xcb_randr_notify_event_t &) override;
             void xcbRandrScreenSetSizeEvent(const XCB::Size &) override;
             void xcbDisplayConnectedEvent(void) override;
@@ -111,7 +101,6 @@ namespace LTSM {
             void extClipboardSendBuf(std::vector<uint8_t>&&) override;
 
             XCB::Region getClientRegion(void) const;
-            XCB::Region joinAllDamages(void);
 
             void xcbShmInit(uid_t = 0, const XCB::Size* sz = nullptr);
 
@@ -122,8 +111,8 @@ namespace LTSM {
             boost::asio::awaitable<void> rfbRecvMessagesAwait(void);
             boost::asio::awaitable<void> rfbSendMessagesAwait(void);
             boost::asio::awaitable<void> signalsHandler(void);
-            boost::asio::awaitable<void> serverUpdateLoop(void);
-            boost::asio::awaitable<void> serverUpdateProcess(void);
+            boost::asio::awaitable<void> minFpsHandler(void);
+            void sendUpdateFb(void);
             void sendUpdateCursor(uint32_t);
 
             // server interface
@@ -134,7 +123,6 @@ namespace LTSM {
             virtual bool xcbNoDamageOption(void) const = 0;
 
             virtual bool rfbClipboardEnable(void) const = 0;
-            virtual bool rfbDesktopResizeEnabled(void) const = 0;
             virtual SecurityInfo rfbSecurityInfo(void) const = 0;
             virtual int rfbUserKeycode(uint32_t) const = 0;
 
@@ -151,7 +139,7 @@ namespace LTSM {
           public:
             X11Server(boost::asio::io_context & ctx)
                 : RFB::ServerEncoder(ctx.get_executor()), ioc_{ctx}, signals_{ctx.get_executor()},
-                    force_update_{ctx.get_executor()}, clipboard_ready_{ctx.get_executor()} {}
+                    force_update_{xcb_strand()}, clipboard_ready_{ctx.get_executor()} {}
             ~X11Server() = default;
 
             boost::asio::awaitable<int> rfbCommunicationAwait(void);
@@ -163,7 +151,6 @@ namespace LTSM {
             void serverRecvPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) override;
             void serverRecvCutTextEvent(std::vector<uint8_t> &&) override;
             void serverRecvFBUpdateEvent(bool incremental, const XCB::Region &) override;
-            void serverSendFBUpdateEvent(const XCB::Region &) const override;
             void serverRecvDesktopSizeEvent(std::vector<RFB::ScreenInfo>&&) override;
             void serverRecvSetContinuousUpdatesEvent(bool enable, const XCB::Region & reg) override;
         };

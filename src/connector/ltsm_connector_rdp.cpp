@@ -65,6 +65,11 @@ using namespace boost;
 #define FREERDP_VERSION_NUMBER ((FREERDP_VERSION_MAJOR << 16) | (FREERDP_VERSION_MINOR << 8) | FREERDP_VERSION_REVISION)
 
 namespace LTSM::Connector {
+    // Compressed header of bitmap
+    // http://msdn.microsoft.com/en-us/library/cc240644.aspx
+    const size_t BitmapHeaderSz = 34;
+    const size_t BitmapTileSz = 64;
+
     struct ServerContext : rdpContext {
         BITMAP_PLANAR_CONTEXT* planar = nullptr;
         BITMAP_INTERLEAVED_CONTEXT* interleaved = nullptr;
@@ -104,9 +109,6 @@ namespace LTSM::Connector {
         if(context->interleaved) {
             bitmap_interleaved_context_free(context->interleaved);
             context->interleaved = nullptr;
-        }
-
-        if(context->vcm) {
         }
 
         if(context->vcm) {
@@ -323,7 +325,7 @@ namespace LTSM::Connector {
             }
 
             int encryptionLevel = ENCRYPTION_LEVEL_NONE;
-            auto paramencryptionLevel = Tools::lower(config.getString("rdp:encription:level", "compatible"));
+            auto paramencryptionLevel = Tools::lower(config.getString("rdp:encryption:level", "compatible"));
 
             if(paramencryptionLevel == "high") {
                 encryptionLevel = ENCRYPTION_LEVEL_HIGH;
@@ -383,17 +385,17 @@ namespace LTSM::Connector {
             }
         }
 
-        void xcbConnected(void) {
-        }
-
-        void xcbDisconnected(void) {
-        }
-
         bool isActivated(void) const {
             return context ? context->activated : false;
         }
 
-        bool checkValidEvents(void) const {
+        void peerDisconnect() {
+            if(peer) {
+                peer->Disconnect(peer);
+            }
+        }
+
+        bool poolEvents(void) {
             if(! peer->CheckFileDescriptor(peer)) {
                 Application::error("{}: {} failed", NS_FuncNameV, "Peer::CheckFileDescriptor");
                 return false;
@@ -401,32 +403,11 @@ namespace LTSM::Connector {
 
             if(! WTSVirtualChannelManagerCheckFileDescriptor(context->vcm)) {
                 Application::error("{}: {} failed", NS_FuncNameV, "WTSVirtualChannelManagerCheckFileDescriptor");
+                peer->Disconnect(peer);
                 return false;
             }
 
             return true;
-        }
-
-        asio::awaitable<void> rdpEventsAwait(void) {
-            auto ex = co_await asio::this_coro::executor;
-            //ConnectorRdp* connector = context->connector;
-
-            try {
-                while(checkValidEvents()) {
-                    //
-                    asio::steady_timer tm_delay{ex, 10ms};
-                    co_await tm_delay.async_wait(asio::use_awaitable);
-                }
-            } catch(const system::system_error& err) {
-                if(auto ec = err.code(); ec != asio::error::operation_aborted) {
-                    Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                }
-            } catch(const std::exception& err) {
-                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            }
-
-            peer->Disconnect(peer);
-            co_return;
         }
     };
 
@@ -435,7 +416,7 @@ namespace LTSM::Connector {
         , socket_fd_{fd}
         , xcb_strand_{asio::make_strand(ioc())}
         , rdp_strand_{asio::make_strand(ioc())}
-        , tm_not_activated_{ioc()} {
+        , tm_not_activated_{rdp_strand_} {
 
         if(auto keymapFile = config().getString("rdp:keymap:file"); ! keymapFile.empty()) {
             JsonContentFile jc(keymapFile);
@@ -451,13 +432,11 @@ namespace LTSM::Connector {
         stop();
     }
 
-    asio::awaitable<void> ConnectorRdp::xcbEventsAwait(void) {
-        auto fps_delay = std::chrono::milliseconds(static_cast<uint32_t>(1000 / frameRateOption()));
-        auto update_tp = std::chrono::steady_clock::now() + fps_delay;
-        try {
-            auto ex = co_await asio::this_coro::executor;
-            asio::posix::stream_descriptor sd{ex};
+    asio::awaitable<void> ConnectorRdp::xcbEventsLoopAwait(void) {
+        auto ex = co_await asio::this_coro::executor;
+        asio::posix::stream_descriptor sd{ex, RootDisplay::getFd()};
 
+        try {
             for(;;) {
                 if(! xcbAllowMessages()) {
                     asio::steady_timer tm_delay{ex, 50ms};
@@ -467,37 +446,110 @@ namespace LTSM::Connector {
 
                 if(auto err = RootDisplay::hasError()) {
                     Application::error("{}: xcb error, code: {}", NS_FuncNameV, err);
-                    stop();
-                    co_return;
+                    throw system::system_error(asio::error::operation_aborted);
                 }
 
-                sd.assign(RootDisplay::getFd());
                 co_await sd.async_wait(asio::posix::stream_descriptor::wait_read, asio::use_awaitable);
 
                 while(auto ev = RootDisplay::pollEvent()) {
-                }
-
-                sd.release();
-                auto now = std::chrono::steady_clock::now();
-
-                if(update_tp <= now) {
-                    if(update_jobs_.load() <  5) {
-                        xcbUpdateDisplay();
-                    }
-                    update_tp = std::chrono::steady_clock::now() + fps_delay;
+                    std::this_thread::yield();
                 }
             }
         } catch(const system::system_error& err) {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                stop();
+            }
+            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        } catch(const std::exception& err) {
+            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        }
+
+        sd.release();
+        co_return;
+    }
+
+    asio::awaitable<void> ConnectorRdp::rdpEventsLoopAwait(void) {
+        auto ex = co_await asio::this_coro::executor;
+        asio::steady_timer tm_delay{ex};
+
+        try {
+            for(;;) {
+                tm_delay.expires_after(5ms);
+                co_await tm_delay.async_wait(asio::use_awaitable);
+
+                if(! rdpEvents_->poolEvents()) {
+                    break;
+                }
+            }
+        } catch(const system::system_error& err) {
+            if(auto ec = err.code(); ec != asio::error::operation_aborted) {
+                Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
             }
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            stop();
         }
 
-        co_return;
+        rdpEvents_->peerDisconnect();
+        asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+    }
+
+    asio::awaitable<void> ConnectorRdp::encEventsLoopAwait(void) {
+        const auto delay = std::chrono::microseconds(1000000 / frameRateOption());
+        auto ex = co_await asio::this_coro::executor;
+        asio::steady_timer tm_delay{ex};
+
+        try {
+            for(;;) {
+                tm_delay.expires_after(delay);
+                co_await tm_delay.async_wait(asio::use_awaitable);
+
+                if(xcbAllowMessages()) {
+                    if(xcbNoDamageOption()) {
+                        rdpSendUpdateRegion(RootDisplay::region());
+                    } else {
+                        for(const auto& rt: RootDisplay::fetchDamageRegions()) {
+                            rdpSendUpdateRegion(XCB::Region{rt.x, rt.y, rt.width, rt.height});
+                        }
+                    }
+                }
+            }
+        } catch(const system::system_error& err) {
+            if(auto ec = err.code(); ec != asio::error::operation_aborted) {
+                Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
+            }
+            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        } catch(const std::exception& err) {
+            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        }
+    }
+
+    void ConnectorRdp::rdpSendUpdateRegion(const XCB::Region& reg) {
+        auto reply = RootDisplay::copyRootImageRegion(reg);
+        // apply render primitives
+        FrameBuffer frameBuffer(reply->data(), reg, serverPf_);
+        renderPrimitivesToFB(frameBuffer);
+
+        Application::debug(DebugType::App, "{}: size: {}, reply length: {}, bpp: {}, red: {:#010x}, green: {:#010x}, blue: {:#010x}",
+                       NS_FuncNameV, reg.toSize(), reply->size(), reply->bitsPerPixel(), reply->rmask, reply->gmask, reply->bmask);
+/*
+#if defined(FREERDP3_API)
+        auto settings = rdpEvents_->peer->context->settings;
+#else
+        auto settings = rdpEvents_->peer->settings;
+#endif
+*/
+        // rdpUpdateRegionEvent
+        bool is_planar = 24 == reply->bitsPerPixel() ||
+                        32 == reply->bitsPerPixel();
+
+        auto bitmaps = is_planar ? rdpEncodePlanar(reg, reply) :
+                            rdpEncodeInterleaved(reg, reply);
+
+        asio::post(rdp_strand_, [this, maps=std::move(bitmaps)]() {
+            rdpUpdateBitmaps(maps);
+        });
     }
 
     void ConnectorRdp::stop(void) noexcept {
@@ -507,6 +559,7 @@ namespace LTSM::Connector {
                 if(0 < displayNum()) {
                     busConnectorTerminated(displayNum(), getpid());
                 }
+                enc_events_cancel_.emit(asio::cancellation_type::terminal);
                 rdp_events_cancel_.emit(asio::cancellation_type::terminal);
                 xcb_events_cancel_.emit(asio::cancellation_type::terminal);
                 tm_not_activated_.cancel();
@@ -527,7 +580,6 @@ namespace LTSM::Connector {
 
         // create FreeRdpEvents
         rdpEvents_ = std::make_unique<FreeRdpEvents>(socket_fd_, remoteAddress(), config(), this);
-        damageRegion_.assign(0, 0, 0, 0);
 
         x11NoDamage_ = config().getBoolean("rdp:xcb:nodamage", false);
         frameRate_ = config().getInteger("frame:rate", frameRate_);
@@ -537,15 +589,14 @@ namespace LTSM::Connector {
         tm_not_activated_.expires_after(30s);
         tm_not_activated_.async_wait(std::bind(&ConnectorRdp::notActivatedCb, this, std::placeholders::_1));
 
-        asio::co_spawn(rdp_strand_, [ptr=rdpEvents_.get()]() -> asio::awaitable<void> {
-            co_await ptr->rdpEventsAwait();
-            co_return;
-        }, asio::bind_cancellation_slot(rdp_events_cancel_.slot(), asio::detached));
+        asio::co_spawn(rdp_strand_, rdpEventsLoopAwait(),
+            asio::bind_cancellation_slot(rdp_events_cancel_.slot(), asio::detached));
 
-        asio::co_spawn(xcb_strand_, [this]() -> asio::awaitable<void> {
-            co_await xcbEventsAwait();
-            co_return;
-        }, asio::bind_cancellation_slot(xcb_events_cancel_.slot(), asio::detached));
+        asio::co_spawn(xcb_strand_, xcbEventsLoopAwait(),
+            asio::bind_cancellation_slot(xcb_events_cancel_.slot(), asio::detached));
+
+        asio::co_spawn(xcb_strand_, encEventsLoopAwait(),
+            asio::bind_cancellation_slot(enc_events_cancel_.slot(), asio::detached));
 
         BoostContext::run();
 
@@ -574,58 +625,9 @@ namespace LTSM::Connector {
         return std::clamp(frameRate_, minFps, maxFps);
     }
 
-    void ConnectorRdp::xcbUpdateDisplay(void) {
-        if(xcbNoDamageOption()) {
-            damageRegion_ = RootDisplay::region();
-        } else if(damageRegion_.isEmpty()) {
-            return;
-        } else {
-            // fix out of screen
-            damageRegion_ = RootDisplay::region().intersected(damageRegion_.align(4));
-        }
-
-        auto reply = RootDisplay::copyRootImageRegion(damageRegion_);
-        // apply render primitives
-        FrameBuffer frameBuffer(reply->data(), damageRegion_, serverPf_);
-        renderPrimitivesToFB(frameBuffer);
-
-        Application::debug(DebugType::App, "{}: size: {}, reply length: {}, bpp: {}, red: {:#010x}, green: {:#010x}, blue: {:#010x}",
-                       NS_FuncNameV, damageRegion_.toSize(), reply->size(), reply->bitsPerPixel(), reply->rmask, reply->gmask, reply->bmask);
-
-        // send update
-        asio::post(rdp_strand_, [this,reg=damageRegion_,reply=std::move(reply)]() {
-            update_jobs_.fetch_add(1);
-            try {
-                // rdpUpdateRegionEvent
-                switch(reply->bitsPerPixel()) {
-                    case 24:
-                    case 32:
-                        rdpUpdateBitmapPlanar(reg, reply);
-                        break;
-                    default:
-                        rdpUpdateBitmapInterleaved(reg, reply);
-                        break;
-                }
-            } catch(const std::exception& err) {
-                Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-                asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
-            }
-            update_jobs_.fetch_sub(1);
-        });
-
-        RootDisplay::rootDamageSubtrack(damageRegion_);
-        damageRegion_.reset();
-    }
-
-    void ConnectorRdp::xcbDamageNotifyEvent(const xcb_rectangle_t & rt, uint8_t level) {
-        damageRegion_.join(rt.x, rt.y, rt.width, rt.height);
-    }
-
     void ConnectorRdp::xcbRandrScreenChangedEvent(const XCB::Size & dsz, const xcb_randr_notify_event_t & ne) {
         Application::info("{}: size: {}", NS_FuncNameV, dsz);
-        damageRegion_.reset();
         asio::post(rdp_strand_, [this, dsz]() {
-            busDisplayResized(displayNum(), dsz.width, dsz.height);
             rdpDesktopResizeEvent(dsz);
         });
     }
@@ -725,20 +727,8 @@ namespace LTSM::Connector {
         co_return;
     }
 
-    asio::awaitable<void> ConnectorRdp::waitUpdateProcessAwait(void) {
-        auto ex = co_await asio::this_coro::executor;
-
-        while(0 < update_jobs_.load()) {
-            asio::steady_timer tm_delay{ex, 1ms};
-            co_await tm_delay.async_wait(asio::use_awaitable);
-        }
-
-        co_return;
-    }
-
     asio::awaitable<void> ConnectorRdp::onLoginSuccessAwait(std::string userName, uint32_t userUid, XCB::Size csz) {
         xcbDisableMessages(true);
-        co_await waitUpdateProcessAwait();
 
         int oldDisplay = displayNum();
         int newDisplay = busStartUserSession(oldDisplay, getpid(), userName, remoteAddress(), connectorType());
@@ -789,7 +779,7 @@ namespace LTSM::Connector {
         auto settings = rdpEvents_->peer->settings;
 #endif
 
-        asio::co_spawn(xcb_strand_, onLoginSuccessAwait(userName, userUid, XCB::Size(settings->DesktopWidth, settings->DesktopHeight)),
+        asio::co_spawn(rdp_strand_, onLoginSuccessAwait(userName, userUid, XCB::Size(settings->DesktopWidth, settings->DesktopHeight)),
             // exit callback
             [this](std::exception_ptr ptr) {
             if(ptr) {
@@ -829,15 +819,6 @@ namespace LTSM::Connector {
     }
 
     bool ConnectorRdp::serverCapabilitiesEvent(rdpSettings* settings) {
-        if(xcb_strand_.running_in_this_thread()) {
-            std::promise<bool> promise;
-            auto future = promise.get_future();
-            std::thread([this, settings, prom=std::move(promise)]() mutable {
-                prom.set_value(serverCapabilitiesEvent(settings));
-            }).detach();
-            return future.get();
-        }
-
         Application::info("{}: desktop size: {}, depth: {}",
                          NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
 
@@ -858,13 +839,7 @@ namespace LTSM::Connector {
             co_return false;
         }, asio::use_future);
 
-        if(xcb_strand_.running_in_this_thread()) {
-            // future: skip deadlock
-            while(res.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-                static_cast<boost::asio::io_context&>(xcb_strand_.context()).run_one();
-            }
-        }
-
+        // this: rdp_strand_
         bool success = res.get();
 
         if(success) {
@@ -953,7 +928,10 @@ namespace LTSM::Connector {
             busSetEncryptionInfo(displayNum(), encryptionInfo);
         }
 
-        rdpEvents_->context->activated = true;
+        auto peer = rdpEvents_->peer;
+        auto context = static_cast<ServerContext*>(peer->context);
+
+        context->activated = true;
         xcbDisableMessages(false);
 
         if(settings->Username) {
@@ -975,7 +953,7 @@ namespace LTSM::Connector {
         return true;
     }
 
-    bool ConnectorRdp::clientCapabilitiesEvent(const rdpSettings* settings) const {
+    bool ConnectorRdp::clientCapabilitiesEvent(const rdpSettings* settings) {
         Application::info("{}: desktop size: {}, depth: {}",
                          NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
 
@@ -1014,6 +992,35 @@ namespace LTSM::Connector {
         Application::info("{}: settings - {}: {}", NS_FuncNameV, "EncryptionLevel", settings->EncryptionLevel);
         Application::info("{}: settings - {}: {}", NS_FuncNameV, "CompressionLevel", settings->CompressionLevel);
         Application::info("{}: settings - {}: {}", NS_FuncNameV, "MultifragMaxRequestSize", settings->MultifragMaxRequestSize);
+
+        auto peer = rdpEvents_->peer;
+        auto context = static_cast<ServerContext*>(peer->context);
+
+        if(! context->planar) {
+            DWORD planarFlags = PLANAR_FORMAT_HEADER_RLE;
+
+            if(settings->DrawAllowSkipAlpha) {
+                planarFlags |= PLANAR_FORMAT_HEADER_NA;
+            }
+
+            context->planar = freerdp_bitmap_planar_context_new(planarFlags, BitmapTileSz, BitmapTileSz);
+
+            if(! context->planar) {
+                Application::error("{}: {} failed", NS_FuncNameV, "bitmap_planar_context_new");
+                return false;
+            }
+        }
+
+        if(! context->interleaved) {
+            const BOOL compressor = true;
+            context->interleaved = bitmap_interleaved_context_new(compressor);
+
+            if(! context->interleaved) {
+                Application::error("{}: {} failed", NS_FuncNameV, "bitmap_interleaved_context_new");
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -1044,9 +1051,7 @@ namespace LTSM::Connector {
         idleSessionReset();
 
         if(xcbAllowMessages()) {
-            asio::post(xcb_strand_, [this, flags, code]() {
-                xcbKeyboardEvent(flags, code);
-            });
+            xcbKeyboardEvent(flags, code);
         }
 
         return true;
@@ -1058,9 +1063,7 @@ namespace LTSM::Connector {
         idleSessionReset();
 
         if(xcbAllowMessages()) {
-            asio::post(xcb_strand_, [this, flags, posx, posy]() {
-                xcbMouseEvent(flags, posx, posy);
-            });
+            xcbMouseEvent(flags, posx, posy);
         }
 
         return true;
@@ -1069,26 +1072,19 @@ namespace LTSM::Connector {
     bool ConnectorRdp::serverRefreshEvent(uint8_t counts, const RECTANGLE_16* rects) {
         Application::debug(DebugType::App, "{}: count rects: {}", NS_FuncNameV, counts);
 
-        std::vector<xcb_rectangle_t> rectangles(0 < counts ? counts : 1);
-
         if(counts && rects) {
+            std::vector<xcb_rectangle_t> rectangles(counts);
             for(int it = 0; it < counts; ++it) {
                 rectangles[it].x = rects[it].left;
                 rectangles[it].y = rects[it].top;
-                rectangles[it].width = rects[it].right - rects[it].left + 1;
-                rectangles[it].height = rects[it].bottom - rects[it].top + 1;
+                rectangles[it].width = rects[it].right - rects[it].left;
+                rectangles[it].height = rects[it].bottom - rects[it].top;
             }
+            RootDisplay::rootDamageAddRegions(rectangles.data(), rectangles.size());
         } else {
-            auto wsz = RootDisplay::size();
-            rectangles[0].x = 0;
-            rectangles[0].y = 0;
-            rectangles[0].width = wsz.width;
-            rectangles[0].height = wsz.height;
+            auto reg = RootDisplay::region();
+            RootDisplay::rootDamageAddRegion(reg);
         }
-
-        asio::post(xcb_strand_, [this, rects=std::move(rectangles)]() {
-            RootDisplay::rootDamageAddRegions(rects.data(), rects.size());
-        });
 
         return true;
     }
@@ -1096,16 +1092,13 @@ namespace LTSM::Connector {
     bool ConnectorRdp::serverSuppressEvent(bool allow) {
         Application::debug(DebugType::App, "{}: allow: {}", NS_FuncNameV, allow);
 
-        asio::post(xcb_strand_, [this, allow]() {
-            if(allow) {
-                xcbDisableMessages(false);
-                auto region = RootDisplay::region();
-                RootDisplay::rootDamageAddRegion(region);
-            } else {
-                xcbDisableMessages(true);
-            }
-        });
-
+        if(allow) {
+            xcbDisableMessages(false);
+            auto region = RootDisplay::region();
+            RootDisplay::rootDamageAddRegion(region);
+        } else {
+            xcbDisableMessages(true);
+        }
         return true;
     }
 
@@ -1129,20 +1122,17 @@ namespace LTSM::Connector {
         }
     }
 
-    bool ConnectorRdp::rdpUpdateBitmapPlanar(const XCB::Region & reg, const XCB::PixmapInfoReply & reply) {
+    BitmapsData ConnectorRdp::rdpEncodePlanar(const XCB::Region & reg, const XCB::PixmapInfoReply & reply) {
         auto peer = rdpEvents_->peer;
         auto context = static_cast<ServerContext*>(peer->context);
 
 #if defined(FREERDP3_API)
         auto settings = peer->context->settings;
-        auto update = peer->context->update;
 #else
         auto settings = peer->settings;
-        auto update = peer->update;
 #endif
 
         const size_t scanLineBytes = reg.width * reply->bytePerPixel();
-        const size_t tileSize = 64;
         const size_t pixelFormat = settings->OsMajorType == 6 ? PIXEL_FORMAT_RGBX32 : PIXEL_FORMAT_BGRX32;
 
         if(reply->size() != reg.height * reg.width * reply->bytePerPixel()) {
@@ -1151,41 +1141,24 @@ namespace LTSM::Connector {
             throw rdp_error(NS_FuncNameS);
         }
 
-        // planar activate
-        if(! context->planar) {
-            DWORD planarFlags = PLANAR_FORMAT_HEADER_RLE;
-
-            if(settings->DrawAllowSkipAlpha) {
-                planarFlags |= PLANAR_FORMAT_HEADER_NA;
-            }
-
-            context->planar = freerdp_bitmap_planar_context_new(planarFlags, tileSize, tileSize);
-
-            if(! context->planar) {
-                Application::error("{}: {} failed", NS_FuncNameV, "bitmap_planar_context_new");
-                throw rdp_error(NS_FuncNameS);
-            }
-        }
-
-        if(! freerdp_bitmap_planar_context_reset(context->planar, tileSize, tileSize)) {
+        if(! freerdp_bitmap_planar_context_reset(context->planar, BitmapTileSz, BitmapTileSz)) {
             Application::error("{}: {} failed", NS_FuncNameV, "bitmap_planar_context_reset");
             throw rdp_error(NS_FuncNameS);
         }
 
         Application::debug(DebugType::App, "{}: area: {}, bits per pixel: {}, scanline: {}",
                            NS_FuncNameV, reg, reply->bitsPerPixel(), scanLineBytes);
-        auto blocks = reg.divideBlocks(XCB::Size(tileSize, tileSize));
-        // Compressed header of bitmap
-        // http://msdn.microsoft.com/en-us/library/cc240644.aspx
-        const size_t hdrsz = 34;
-        std::vector<BITMAP_DATA> vec;
-        vec.reserve(blocks.size());
+        auto blocks = reg.divideBlocks(XCB::Size(BitmapTileSz, BitmapTileSz));
+        BitmapsData ret(blocks.size());
 
         for(const auto & subreg : blocks) {
+            ret.maps.emplace_back(BITMAP_DATA{});
+
             const int16_t localX = subreg.x - reg.x;
             const int16_t localY = subreg.y - reg.y;
             const size_t offset = localY * scanLineBytes + localX * reply->bytePerPixel();
-            BITMAP_DATA st = {};
+
+            BITMAP_DATA& st = ret.maps.back();
             // Bitmap data here the screen capture
             // https://msdn.microsoft.com/en-us/library/cc240612.aspx
             st.destLeft = subreg.x;
@@ -1198,72 +1171,34 @@ namespace LTSM::Connector {
             st.destBottom = subreg.y + subreg.height - 1;
             st.cbScanWidth = subreg.width * reply->bytePerPixel();
             st.cbUncompressedSize = subreg.height * subreg.width * reply->bytePerPixel();
-            st.bitmapDataStream = freerdp_bitmap_compress_planar(context->planar, reply->data() + offset,
-                pixelFormat, subreg.width, subreg.height, scanLineBytes, nullptr, & st.bitmapLength);
+
+            ret.ptrs.emplace_back(freerdp_bitmap_compress_planar(context->planar, reply->data() + offset,
+                                pixelFormat, subreg.width, subreg.height, scanLineBytes, nullptr, & st.bitmapLength));
+
+            st.bitmapDataStream = ret.ptrs.back().get();
             st.cbCompMainBodySize = st.bitmapLength;
 
-            if(settings->MultifragMaxRequestSize < st.cbCompMainBodySize + hdrsz) {
+            if(settings->MultifragMaxRequestSize < st.cbCompMainBodySize + BitmapHeaderSz) {
                 Application::error("{}: {} failed", NS_FuncNameV, "MultifragMaxRequestSize");
                 throw rdp_error(NS_FuncNameS);
             }
-
-            vec.emplace_back(st);
         }
 
-        auto it1 = vec.begin();
-        update->BeginPaint(context);
-
-        while(it1 != vec.end()) {
-            // calc blocks
-            size_t totalSize = 0;
-            auto it2 = std::ranges::find_if(it1, vec.end(), [&](auto & st) {
-                if(totalSize + (st.cbCompMainBodySize + hdrsz) > settings->MultifragMaxRequestSize) {
-                    return true;
-                }
-
-                totalSize += (st.cbCompMainBodySize + hdrsz);
-                return false;
-            });
-
-            BITMAP_UPDATE bitmapUpdate = {};
-#if defined(FREERDP3_API)
-            bitmapUpdate.number = std::distance(it1, it2);
-#else
-            bitmapUpdate.count = bitmapUpdate.number = std::distance(it1, it2);
-#endif
-            bitmapUpdate.rectangles = & (*it1);
-
-            if(! update->BitmapUpdate(context, & bitmapUpdate)) {
-                Application::error("{}: {} failed, length: {}", NS_FuncNameV, "BitmapUpdate", totalSize);
-                throw rdp_error(NS_FuncNameS);
-            }
-
-            it1 = it2;
-        }
-        update->EndPaint(context);
-
-        for(const auto & st : vec) {
-            std::free(st.bitmapDataStream);
-        }
-
-        return true;
+        return ret;
     }
 
-    bool ConnectorRdp::rdpUpdateBitmapInterleaved(const XCB::Region & reg, const XCB::PixmapInfoReply & reply) {
+    BitmapsData ConnectorRdp::rdpEncodeInterleaved(const XCB::Region & reg, const XCB::PixmapInfoReply & reply) {
         auto peer = rdpEvents_->peer;
         auto context = static_cast<ServerContext*>(peer->context);
 
 #if defined(FREERDP3_API)
         auto settings = peer->context->settings;
-        auto update = peer->context->update;
 #else
         auto settings = peer->settings;
-        auto update = peer->update;
 #endif
 
         const size_t scanLineBytes = reg.width * reply->bytePerPixel();
         // size fixed: libfreerdp/codec/interleaved.c
-        const size_t tileSize = 64;
 
         if(reply->size() != reg.height * reg.width * reply->bytePerPixel()) {
             Application::error("{}: {} failed, length: {}, size: {}, bpp: {}", NS_FuncNameV,
@@ -1272,6 +1207,7 @@ namespace LTSM::Connector {
         }
 
         size_t pixelFormat = 0;
+        size_t rleBpp = reply->bitsPerPixel();
 
         switch(reply->bitsPerPixel()) {
 #if (__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__)
@@ -1281,7 +1217,12 @@ namespace LTSM::Connector {
                 break;
 
             case 24:
-                pixelFormat = PIXEL_FORMAT_RGBX32;
+                pixelFormat = PIXEL_FORMAT_RGB24;
+                break;
+
+            case 32:
+                pixelFormat = PIXEL_FORMAT_BGRX32;
+                rleBpp = 24;
                 break;
 #else
 
@@ -1290,24 +1231,18 @@ namespace LTSM::Connector {
                 break;
 
             case 24:
-                pixelFormat = PIXEL_FORMAT_BGRX32;
+                pixelFormat = PIXEL_FORMAT_RGB24;
+                break;
+
+            case 32:
+                pixelFormat = PIXEL_FORMAT_RGBX32;
+                rleBpp = 24;
                 break;
 #endif
 
             default:
                 Application::error("{}: {} failed", NS_FuncNameV, "pixel format");
                 throw rdp_error(NS_FuncNameS);
-        }
-
-        // planar activate
-        if(! context->interleaved) {
-            BOOL compressor = TRUE;
-            context->interleaved = bitmap_interleaved_context_new(compressor);
-
-            if(! context->interleaved) {
-                Application::error("{}: {} failed", NS_FuncNameV, "bitmap_interleaved_context_new");
-                throw rdp_error(NS_FuncNameS);
-            }
         }
 
         if(! bitmap_interleaved_context_reset(context->interleaved)) {
@@ -1317,18 +1252,21 @@ namespace LTSM::Connector {
 
         Application::debug(DebugType::App, "{}: area: {}, bits per pixel: {}, scanline: {}",
                            NS_FuncNameV, reg, reply->bitsPerPixel(), scanLineBytes);
-        auto blocks = reg.divideBlocks(XCB::Size(tileSize, tileSize));
-        // Compressed header of bitmap
-        // http://msdn.microsoft.com/en-us/library/cc240644.aspx
-        BITMAP_DATA st = {};
-        // full size reserved
-        auto data = std::make_unique<uint8_t[]>(tileSize * tileSize * 4);
-        update->BeginPaint(context);
+
+        auto blocks = reg.divideBlocks(XCB::Size(BitmapTileSz, BitmapTileSz));
+        BitmapsData ret(blocks.size());
+        const size_t bitmapLength = BitmapTileSz * BitmapTileSz * 4;
 
         for(const auto & subreg : blocks) {
+            ret.maps.emplace_back(BITMAP_DATA{});
+            // full size reserved
+            ret.ptrs.emplace_back(static_cast<BYTE*>(std::malloc(bitmapLength)));
+
             const int16_t localX = subreg.x - reg.x;
             const int16_t localY = subreg.y - reg.y;
             const size_t offset = localY * scanLineBytes + localX * reply->bytePerPixel();
+
+            BITMAP_DATA& st = ret.maps.back();
             // Bitmap data here the screen capture
             // https://msdn.microsoft.com/en-us/library/cc240612.aspx
             st.destLeft = subreg.x;
@@ -1337,42 +1275,78 @@ namespace LTSM::Connector {
             st.destBottom = subreg.y + subreg.height - 1;
             st.width = subreg.width;
             st.height = subreg.height;
-            st.bitsPerPixel = reply->bitsPerPixel();
+            st.bitsPerPixel = rleBpp;
             st.compressed = TRUE;
             st.cbScanWidth = subreg.width * reply->bytePerPixel();
             st.cbUncompressedSize = subreg.height * subreg.width * reply->bytePerPixel();
+            st.bitmapDataStream = ret.ptrs.back().get();
+            st.bitmapLength = bitmapLength;
 
-            if(! interleaved_compress(context->interleaved, data.get(), & st.bitmapLength, st.width, st.height,
-                                      reply->data() + offset, pixelFormat, scanLineBytes, 0, 0, nullptr, reply->bitsPerPixel())) {
+            if(! interleaved_compress(context->interleaved, st.bitmapDataStream, & st.bitmapLength, st.width, st.height,
+                                      reply->data() + offset, pixelFormat, scanLineBytes, 0, 0, nullptr, rleBpp)) {
                 Application::error("{}: {} failed", NS_FuncNameV, "interleaved_compress");
                 throw rdp_error(NS_FuncNameS);
             }
 
-            st.bitmapDataStream = data.get();
             st.cbCompMainBodySize = st.bitmapLength;
 
-            if(settings->MultifragMaxRequestSize < st.bitmapLength + 22) {
+            if(settings->MultifragMaxRequestSize < st.cbCompMainBodySize + BitmapHeaderSz) {
                 Application::error("{}: {} failed", NS_FuncNameV, "MultifragMaxRequestSize");
                 throw rdp_error(NS_FuncNameS);
             }
+        }
+
+        return ret;
+    }
+
+    void ConnectorRdp::rdpUpdateBitmaps(const BitmapsData& data) {
+        if(! rdpEvents_ || ! rdpEvents_->isActivated()) {
+            return;
+        }
+
+        auto peer = rdpEvents_->peer;
+        auto context = static_cast<ServerContext*>(peer->context);
+
+#if defined(FREERDP3_API)
+        auto settings = peer->context->settings;
+        auto update = peer->context->update;
+#else
+        auto settings = peer->settings;
+        auto update = peer->update;
+#endif
+
+
+        auto it1 = data.maps.begin();
+        update->BeginPaint(context);
+
+        while(it1 != data.maps.end()) {
+            // calc blocks
+            size_t totalSize = 0;
+            auto it2 = std::ranges::find_if(it1, data.maps.end(), [&](auto & st) {
+                if(totalSize + (st.cbCompMainBodySize + BitmapHeaderSz) > settings->MultifragMaxRequestSize) {
+                    return true;
+                }
+
+                totalSize += (st.cbCompMainBodySize + BitmapHeaderSz);
+                return false;
+            });
 
             BITMAP_UPDATE bitmapUpdate = {};
 #if defined(FREERDP3_API)
-            bitmapUpdate.number = 1;
+            bitmapUpdate.number = std::distance(it1, it2);
 #else
-            bitmapUpdate.count = bitmapUpdate.number = 1;
+            bitmapUpdate.count = bitmapUpdate.number = std::distance(it1, it2);
 #endif
-            bitmapUpdate.rectangles = & st;
-            auto ret = update->BitmapUpdate(context, & bitmapUpdate);
+            bitmapUpdate.rectangles = const_cast<BITMAP_DATA*>(std::addressof(*it1));
 
-            if(! ret) {
-                Application::error("{}: {} failed", NS_FuncNameV, "BitmapUpdate");
+            if(! update->BitmapUpdate(context, & bitmapUpdate)) {
+                Application::error("{}: {} failed, length: {}", NS_FuncNameV, "BitmapUpdate", totalSize);
                 throw rdp_error(NS_FuncNameS);
             }
+
+            it1 = it2;
         }
         update->EndPaint(context);
-
-        return true;
     }
 
     bool ConnectorRdp::rdpChannelsInit(void) {
