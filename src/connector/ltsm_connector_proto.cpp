@@ -54,7 +54,7 @@ namespace LTSM::Connector {
 
         Application::info("{}: remote addr: {}", NS_FuncNameV, remoteAddress());
 
-        x11NoDamage_ = config().getBoolean("vnc:xcb:nodamage", false);
+        setFlag(RFB::ServerFlags::DisplayNoDamage, config().getBoolean("vnc:xcb:nodamage", false));
         asio::co_spawn(DBusProxy::ioc(), rfbCommunicationAwait(), asio::detached);
 
         BoostContext::run();
@@ -111,8 +111,8 @@ namespace LTSM::Connector {
     }
 
     asio::awaitable<void> ConnectorLtsm::onLoginSuccessAwait(std::string userName, uint32_t userUid) {
-        xcbDisableMessages(true);
-        switch_mode_ = true;
+        resetFlag(RFB::ServerFlags::XcbAllowMessages);
+        setFlag(RFB::ServerFlags::DisplaySwitchProcessed);
 
         co_await waitUpdateProcessAwait();
 
@@ -144,8 +144,8 @@ namespace LTSM::Connector {
             }
         }
 
-        switch_mode_ = false;
-        xcbDisableMessages(false);
+        resetFlag(RFB::ServerFlags::DisplaySwitchProcessed);
+        setFlag(RFB::ServerFlags::XcbAllowMessages);
 
         // full update
         X11Server::serverScreenUpdateRequest();
@@ -153,7 +153,7 @@ namespace LTSM::Connector {
         auto json = JsonContentString(busGetSessionJson(newDisplay)).toObject();
 
         setIdleTimeoutSec(json.getInteger("session:idle:timeout", 0));
-        userSession_ = true;
+        setFlag(RFB::ServerFlags::SessionAuthenticated);
 
         busConnectorConnected(newDisplay, getpid());
         busSetSessionEncodings(newDisplay, getClientEncodings().toVector());
@@ -193,7 +193,7 @@ namespace LTSM::Connector {
 
     void ConnectorLtsm::onShutdownConnector(const int32_t & display) {
         if(display == displayNum()) {
-            if(switch_mode_) {
+            if(serverDisplaySwitchProcessed()) {
                 Application::info("{}: display: {}, switch mode, skipped...", NS_FuncNameV, display);
                 return;
             }
@@ -216,22 +216,6 @@ namespace LTSM::Connector {
 
     void ConnectorLtsm::serverFrameBufferModifyEvent(FrameBuffer & fb) const {
         renderPrimitivesToFB(fb);
-    }
-
-    void ConnectorLtsm::loadKeymap(const std::string & file) {
-        if(JsonContentFile jc(file); jc.isObject()) {
-            auto jo = jc.toObject();
-
-            for(const auto & skey : jo.keys()) {
-                if(skey == "keyname_hex8") {
-                    continue;
-                }
-
-                try {
-                    keymap_.emplace(std::stoi(skey, nullptr, 0), jo.getInteger(skey));
-                } catch(const std::exception &) { }
-            }
-        }
     }
 
     asio::awaitable<void> ConnectorLtsm::connectorHandshakeVersionAwait(void) {
@@ -349,27 +333,14 @@ namespace LTSM::Connector {
         return config().getBoolean("vnc:clipboard");
     }
 
-    bool ConnectorLtsm::xcbAllowMessages(void) const {
-        return DBusProxy::xcbAllowMessages();
-    }
-
     uint32_t ConnectorLtsm::frameRateOption(void) const {
         constexpr uint32_t minFps = 5;
         constexpr uint32_t maxFps = 20;
         return std::clamp(frameRate_, minFps, maxFps);
     }
 
-    bool ConnectorLtsm::xcbNoDamageOption(void) const {
-        return clientLtsmSupported() && x11NoDamage_;
-    }
-
-    void ConnectorLtsm::xcbDisableMessages(bool f) {
-        DBusProxy::xcbDisableMessages(f);
-    }
-
     int ConnectorLtsm::rfbUserKeycode(uint32_t keysym) const {
-        auto it = keymap_.find(keysym);
-        return it != keymap_.end() ? it->second : 0;
+        return findKeysym(keysym);
     }
 
     void ConnectorLtsm::serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) {
@@ -383,7 +354,7 @@ namespace LTSM::Connector {
     }
 
     bool ConnectorLtsm::isUserSession(void) const {
-        return userSession_;
+        return serverSessionAuthenticated();
     }
 
     void ConnectorLtsm::systemClientVariablesEvent(const JsonObject & jo) {
@@ -416,12 +387,14 @@ namespace LTSM::Connector {
         if(auto opts = jo.getObject("options")) {
             busSetSessionOptions(displayNum(), opts->toStdMap<std::string>());
             [[maybe_unused]] int clientVersion = opts->getInteger("ltsm:client", 0);
-            x11NoDamage_ = opts->getBoolean("x11:nodamage", x11NoDamage_);
             frameRate_ = opts->getInteger("frame:rate", frameRate_);
+
+            setFlag(RFB::ServerFlags::DisplayNoDamage,
+                    opts->getBoolean("x11:nodamage", serverDisplayNoDamage()));
 
             setEncodingOptions(opts->getStdListForward<std::string>("enc:opts"), frameRateOption());
 
-            if(x11NoDamage_ && ! XCB::RootDisplay::hasError()) {
+            if(serverDisplayNoDamage() && ! XCB::RootDisplay::hasError()) {
                 XCB::RootDisplay::extensionDisable(XCB::Module::DAMAGE);
             }
         }
@@ -439,7 +412,7 @@ namespace LTSM::Connector {
     void ConnectorLtsm::systemKeyboardChangeEvent(const JsonObject & jo) {
         auto layout = jo.getString("layout");
 
-        if(xcbAllowMessages()) {
+        if(serverXcbAllowMessages()) {
             if(auto xkb = static_cast<const XCB::ModuleXkb*>(RootDisplay::getExtension(XCB::Module::XKB))) {
                 Application::debug(DebugType::App, "{}: layout: {}", NS_FuncNameV, layout);
                 auto names = xkb->getNames();

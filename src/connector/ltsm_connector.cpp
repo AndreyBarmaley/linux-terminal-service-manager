@@ -92,6 +92,27 @@ namespace LTSM::Connector {
         return home;
     }
 
+    void KeyMap::loadKeymap(const std::string & file) {
+        if(JsonContentFile jc(file); jc.isObject()) {
+            auto jo = jc.toObject();
+
+            for(const auto & skey : jo.keys()) {
+                if(skey == "keyname_hex8") {
+                    continue;
+                }
+
+                try {
+                    map_.emplace(std::stoi(skey, nullptr, 0), jo.getInteger(skey));
+                } catch(const std::exception &) { }
+            }
+        }
+    }
+
+    int KeyMap::findKeysym(uint32_t keysym) const {
+        auto it = map_.find(keysym);
+        return it != map_.end() ? it->second : 0;
+    }
+
 #ifdef LTSM_WITH_AUDIT
     void AuditConnector::auditRemoteConnected(const std::string & ipaddr) const {
         auditUserMessage(AUDIT_SERVICE_START, "remote connected", nullptr, ipaddr.c_str(), nullptr, 1);
@@ -211,14 +232,6 @@ namespace LTSM::Connector {
 
     int DBusProxy::displayNum(void) const {
         return xcbDisplayNum_;
-    }
-
-    void DBusProxy::xcbDisableMessages(bool f) {
-        xcbDisable_ = f;
-    }
-
-    bool DBusProxy::xcbAllowMessages(void) const {
-        return ! xcbDisable_;
     }
 
     std::string DBusProxy::checkFileOption(const std::string & param) const {

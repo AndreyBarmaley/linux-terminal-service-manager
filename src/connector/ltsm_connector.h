@@ -30,6 +30,7 @@
 #include <string>
 
 #include <boost/asio.hpp>
+#include <boost/unordered/unordered_flat_map.hpp>
 
 #include "ltsm_global.h"
 #include "ltsm_application.h"
@@ -56,6 +57,17 @@ namespace LTSM::Connector {
     };
 #endif
 
+    class KeyMap {
+        boost::unordered_flat_map<uint32_t, int> map_;
+
+      public:
+        KeyMap() = default;
+        ~KeyMap() = default;
+
+        void loadKeymap(const std::string&);
+        int findKeysym(uint32_t) const;
+    };
+
     class BoostContext {
         const uint16_t concurency_ = 1;
         boost::asio::io_context ioc_;
@@ -80,7 +92,6 @@ namespace LTSM::Connector {
         std::string remoteAddr_;
 
         std::atomic<int> xcbDisplayNum_{0};
-        std::atomic<bool> xcbDisable_{true};
         std::atomic<bool> idleSessionActive_{false};
 
         uint32_t idleTimeoutSec_{0};
@@ -154,8 +165,6 @@ namespace LTSM::Connector {
         virtual ~DBusProxy();
 
         virtual int start(void) = 0;
-        void xcbDisableMessages(bool f);
-        bool xcbAllowMessages(void) const;
 
         std::string checkFileOption(const std::string &) const;
         const std::string & connectorType(void) const;

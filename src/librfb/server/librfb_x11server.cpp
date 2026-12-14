@@ -57,7 +57,7 @@ namespace LTSM {
     void RFB::X11Server::xcbDisplayConnectedEvent(void) {
         ExtClip::x11AtomsUpdate(*this);
 
-        if(xcbNoDamageOption()) {
+        if(serverDisplayNoDamage()) {
             XCB::RootDisplay::extensionDisable(XCB::Module::DAMAGE);
         }
 
@@ -77,8 +77,6 @@ namespace LTSM {
 
     void RFB::X11Server::xcbRandrScreenChangedEvent(const XCB::Size & wsz, const xcb_randr_notify_event_t & notify) {
         Application::info("{}: size: {}, sequence: {}", NS_FuncNameV, wsz, notify.sequence);
-
-        serverRegion_.store(xcb_rectangle_t{0, 0, wsz.width, wsz.height});
 
         asio::co_spawn(rfb_strand(), [this, wsz, notify]() -> asio::awaitable<void> {
             xcbShmInit(0, & wsz);
@@ -114,7 +112,7 @@ namespace LTSM {
     }
 
     void RFB::X11Server::rfbStop(void) {
-        xcbDisableMessages(true);
+        resetFlag(ServerFlags::XcbAllowMessages);
         ServerEncoder::asioStop();
 
         rfb_cancel_.emit(asio::cancellation_type::terminal);
@@ -124,7 +122,6 @@ namespace LTSM {
 
         signals_.cancel();
         clipboard_ready_.cancel();
-        force_update_.cancel();
     }
 
     asio::awaitable<void> RFB::X11Server::signalsHandler(void) {
@@ -158,7 +155,7 @@ namespace LTSM {
             asio::posix::stream_descriptor sd{ex};
 
             for(;;) {
-                if(! xcbAllowMessages()) {
+                if(! serverXcbAllowMessages()) {
                     asio::steady_timer xcb_check{ex, 50ms};
                     co_await xcb_check.async_wait(asio::use_awaitable);
                     continue;
@@ -250,19 +247,23 @@ namespace LTSM {
 
     asio::awaitable<void> RFB::X11Server::minFpsHandler(void) {
         co_await asio::post(xcb_strand(), asio::use_awaitable);
+
         const auto fpsMin = frameRateOption();
         const auto delay = std::chrono::microseconds(1000000 / (fpsMin ? fpsMin : 10));
 
+        auto ex = co_await asio::this_coro::executor;
+        boost::asio::steady_timer timer_delay{ex};
+
         try {
             for(;;) {
-                force_update_.expires_after(delay);
-                co_await force_update_.async_wait(asio::use_awaitable);
+                timer_delay.expires_after(delay);
+                co_await timer_delay.async_wait(asio::use_awaitable);
 
-                if(xcbAllowMessages()) {
+                if(serverXcbAllowMessages()) {
                     sendUpdateFb();
                 } else {
-                    force_update_.expires_after(delay);
-                    co_await force_update_.async_wait(asio::use_awaitable);
+                    timer_delay.expires_after(delay);
+                    co_await timer_delay.async_wait(asio::use_awaitable);
                 }
             }
         } catch(const system::system_error& err) {
@@ -296,7 +297,7 @@ namespace LTSM {
         }
 
         if(xcbrt) {
-            const auto serverRect = XCB::Rectangle(serverRegion_.load());
+            const auto serverRect = RootDisplay::region();
             const auto clientRect = serverRect.intersected(XCB::Rectangle(*xcbrt));
             resetFlag(ServerFlags::DesktopScreenDamaged);
             for(const auto& rt: XCB::RootDisplay::fetchDamageRegions()) {
@@ -324,7 +325,7 @@ namespace LTSM {
 
         if(clientLtsmSupported()) {
             // VideoUpdate
-            if(isEncoderFFmpeg() || xcbNoDamageOption() || clientFullUpdate()) {
+            if(isEncoderFFmpeg() || serverDisplayNoDamage() || clientFullUpdate()) {
                 xcbrt.emplace(clientRegion_.load());
             }
         } else if(clientFullUpdate()) {
@@ -333,7 +334,7 @@ namespace LTSM {
         }
 
         if(xcbrt) {
-            const auto serverRect = XCB::Rectangle(serverRegion_.load());
+            const auto serverRect = RootDisplay::region();
             const auto clientRect = serverRect.intersected(XCB::Rectangle(*xcbrt));
             resetFlag(ClientFlags::FullUpdate);
             resetFlag(ServerFlags::DesktopScreenDamaged);
@@ -360,9 +361,9 @@ namespace LTSM {
     }
 
     void RFB::X11Server::serverScreenUpdateRequest(const XCB::Region & reg) {
-        if(xcbNoDamageOption()) {
+        if(serverDisplayNoDamage()) {
             setFlag(ClientFlags::FullUpdate);
-        } else if(xcbAllowMessages()) {
+        } else if(serverXcbAllowMessages()) {
             RootDisplay::rootDamageAddRegion(reg);
         }
     }
@@ -403,9 +404,6 @@ namespace LTSM {
         const auto displaySize = xcbDisplaySize();
         const auto displayDepth = xcbDisplayDepth();
 
-        serverRegion_.store(xcb_rectangle_t{0, 0, displaySize.width, displaySize.height});
-        frameTimePoint_ = std::chrono::steady_clock::now();
-
         co_await serverClientInitAwait("X11 Remote Desktop", displaySize, displayDepth, serverFormat());
         timerNotActivated.cancel();
 
@@ -415,7 +413,7 @@ namespace LTSM {
         Application::info("{}: wait RFB messages, fps: {}", NS_FuncNameV, frameRateOption());
 
         // xcb on
-        xcbDisableMessages(false);
+        setFlag(ServerFlags::XcbAllowMessages);
 
         asio::co_spawn(ioc_, signalsHandler(), asio::detached);
 
@@ -458,7 +456,7 @@ namespace LTSM {
     }
 
     void RFB::X11Server::serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) {
-        if(! xcbAllowMessages()) {
+        if(! serverXcbAllowMessages()) {
             return;
         }
 
@@ -489,13 +487,17 @@ namespace LTSM {
             }
 
             if(keycode) {
-                test->screenInputKeycode(keycode, pressed);
+                if(clientLtsmKeyboard()) {
+                    test->screenInputKeycodeClick(keycode);
+                } else {
+                    test->screenInputKeycode(keycode, pressed);
+                }
             }
         }
     }
 
     void RFB::X11Server::serverRecvPointerEvent(uint8_t mask, uint16_t posx, uint16_t posy) {
-        if(xcbAllowMessages()) {
+        if(serverXcbAllowMessages()) {
             auto test = static_cast<const XCB::ModuleTest*>(XCB::RootDisplay::getExtensionConst(XCB::Module::TEST));
 
             if(! test) {
@@ -505,20 +507,20 @@ namespace LTSM {
             // pressed mask:
             //  left 0x01, middle 0x02, right 0x04, scrollUp: 0x08,
             //  scrollDn: 0x10, scrollLf: 0x20, scrollRt: 0x40, back: 0x80
-            if(pressedMask_ ^ mask) {
+            if(pressedButtons_ ^ mask) {
                 for(int num = 0; num < 8; ++num) {
-                    int bit = 1 << num;
+                    const auto bit = static_cast<uint16_t>(1) << num;
 
                     if(bit & mask) {
                         Application::debug(DebugType::X11Srv, "{}: xfb fake input pressed: {}", NS_FuncNameV, num + 1);
 
                         test->screenInputButton(num + 1, XCB::Point(posx, posy), true);
-                        pressedMask_ |= bit;
-                    } else if(bit & pressedMask_) {
+                        pressedButtons_ |= bit;
+                    } else if(bit & pressedButtons_) {
                         Application::debug(DebugType::X11Srv, "{}: xfb fake input released: {}", NS_FuncNameV, num + 1);
 
                         test->screenInputButton(num + 1, XCB::Point(posx, posy), false);
-                        pressedMask_ &= ~bit;
+                        pressedButtons_ &= ~bit;
                     }
                 }
             } else {
@@ -716,7 +718,7 @@ namespace LTSM {
             clientClipboard_.swap(buf);
             clipboard_ready_.cancel();
 
-            if(xcbAllowMessages()) {
+            if(serverXcbAllowMessages()) {
                 if(auto paste = static_cast<XCB::ModulePasteSelection*>(XCB::RootDisplay::getExtension(XCB::Module::SELECTION_PASTE))) {
                     paste->setSelectionOwner(*this);
                 }
@@ -745,7 +747,7 @@ namespace LTSM {
         if(desktop.x != 0 && desktop.y != 0) {
             Application::error("{}: incorrect desktop size: {}", NS_FuncNameV, desktop);
             sendEncodingDesktopResize(RFB::DesktopResizeStatus::ClientSide, RFB::DesktopResizeError::InvalidScreenLayout, dsz);
-        } else if(! xcbAllowMessages()) {
+        } else if(! serverXcbAllowMessages()) {
             Application::error("{}: xcb disabled", NS_FuncNameV);
             sendEncodingDesktopResize(RFB::DesktopResizeStatus::ClientSide, RFB::DesktopResizeError::OutOfResources, XCB::Size{0, 0});
         } else if(dsz == desktop.toSize()) {

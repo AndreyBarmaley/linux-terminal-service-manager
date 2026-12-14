@@ -58,17 +58,16 @@ namespace LTSM::Connector {
         }
     };
 
-    class ConnectorRdp : public DBusProxy, public XCB::RootDisplay {
+    class ConnectorRdp : public DBusProxy, public XCB::RootDisplay, protected KeyMap {
         std::unique_ptr<FreeRdpEvents> rdpEvents_;
         PixelFormat serverPf_;
-
         std::once_flag stopFlag_;
 
         int socket_fd_{-1};
         uint32_t frameRate_{16};
-        bool x11NoDamage_{false};
 
-        std::unique_ptr<JsonObject> keymap_;
+        bool xcbAllow_{false};
+        bool x11NoDamage_{false};
 
         boost::asio::cancellation_signal rdp_events_cancel_;
         boost::asio::cancellation_signal xcb_events_cancel_;
@@ -122,7 +121,6 @@ namespace LTSM::Connector {
         int start(void) final;
 
         uint32_t frameRateOption(void) const;
-        bool xcbNoDamageOption(void) const;
 
         bool serverCapabilitiesEvent(rdpSettings*);
         bool clientCapabilitiesEvent(const rdpSettings*);

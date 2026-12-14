@@ -418,13 +418,9 @@ namespace LTSM::Connector {
         , rdp_strand_{asio::make_strand(ioc())}
         , tm_not_activated_{rdp_strand_} {
 
-        if(auto keymapFile = config().getString("rdp:keymap:file"); ! keymapFile.empty()) {
-            JsonContentFile jc(keymapFile);
-
-            if(jc.isValid() && jc.isObject()) {
-                keymap_ = std::make_unique<JsonObject>(jc.toObject());
-                Application::info("{}: keymap loaded: {}, items: {}", NS_FuncNameV, keymapFile, keymap_->size());
-            }
+        // load keymap
+        if(config().hasKey("rdp:keymap:file")) {
+            loadKeymap(config().getString("rdp:keymap:file"));
         }
     }
 
@@ -438,7 +434,7 @@ namespace LTSM::Connector {
 
         try {
             for(;;) {
-                if(! xcbAllowMessages()) {
+                if(!xcbAllow_) {
                     asio::steady_timer tm_delay{ex, 50ms};
                     co_await tm_delay.async_wait(asio::use_awaitable);
                     continue;
@@ -504,8 +500,8 @@ namespace LTSM::Connector {
                 tm_delay.expires_after(delay);
                 co_await tm_delay.async_wait(asio::use_awaitable);
 
-                if(xcbAllowMessages()) {
-                    if(xcbNoDamageOption()) {
+                if(xcbAllow_) {
+                    if(x11NoDamage_) {
                         rdpSendUpdateRegion(RootDisplay::region());
                     } else {
                         for(const auto& rt: RootDisplay::fetchDamageRegions()) {
@@ -555,7 +551,7 @@ namespace LTSM::Connector {
     void ConnectorRdp::stop(void) noexcept {
         std::call_once(stopFlag_, [this]() {
             try {
-                xcbDisableMessages(true);
+                xcbAllow_ = false;
                 if(0 < displayNum()) {
                     busConnectorTerminated(displayNum(), getpid());
                 }
@@ -584,7 +580,7 @@ namespace LTSM::Connector {
         x11NoDamage_ = config().getBoolean("rdp:xcb:nodamage", false);
         frameRate_ = config().getInteger("frame:rate", frameRate_);
 
-        xcbDisableMessages(true);
+        xcbAllow_ = false;
 
         tm_not_activated_.expires_after(30s);
         tm_not_activated_.async_wait(std::bind(&ConnectorRdp::notActivatedCb, this, std::placeholders::_1));
@@ -615,10 +611,6 @@ namespace LTSM::Connector {
         }
     }
 
-    bool ConnectorRdp::xcbNoDamageOption(void) const {
-        return x11NoDamage_;
-    }
-
     uint32_t ConnectorRdp::frameRateOption(void) const {
         constexpr uint32_t minFps = 5;
         constexpr uint32_t maxFps = 20;
@@ -640,17 +632,8 @@ namespace LTSM::Connector {
             const auto keysym = static_cast<uint32_t>(flags) << 16 | code;
 
             // local keymap priority "rdp:keymap:file"
-            if(auto value = (keymap_ ? keymap_->getValue(Tools::hex(keysym, 8)) : nullptr)) {
-                // no wait xcb replies
-                if(value->isArray()) {
-                    const auto ja = static_cast<const JsonArray*>(value);
-
-                    for(const auto & val : ja->toStdVector<int>()) {
-                        test->screenInputKeycode(val, flags & KBD_FLAGS_DOWN);
-                    }
-                } else {
-                    test->screenInputKeycode(value->getInteger(), flags & KBD_FLAGS_DOWN);
-                }
+            if(auto xkcode = findKeysym(keysym); 0 < xkcode) {
+                test->screenInputKeycode(xkcode, flags & KBD_FLAGS_DOWN);
             } else {
                 // see winpr/input.h
                 // KBDEXT(0x0100), KBDMULTIVK(0x0200), KBDSPECIAL(0x0400), KBDNUMPAD(0x0800),
@@ -728,7 +711,7 @@ namespace LTSM::Connector {
     }
 
     asio::awaitable<void> ConnectorRdp::onLoginSuccessAwait(std::string userName, uint32_t userUid, XCB::Size csz) {
-        xcbDisableMessages(true);
+        xcbAllow_ = false;
 
         int oldDisplay = displayNum();
         int newDisplay = busStartUserSession(oldDisplay, getpid(), userName, remoteAddress(), connectorType());
@@ -755,7 +738,7 @@ namespace LTSM::Connector {
             }
         }
 
-        xcbDisableMessages(false);
+        xcbAllow_ = true;
         serverScreenUpdateRequest(XCB::Region{0,0,csz.width,csz.height});
 
         auto json = JsonContentString(busGetSessionJson(newDisplay)).toObject();
@@ -813,7 +796,7 @@ namespace LTSM::Connector {
     }
 
     void ConnectorRdp::serverScreenUpdateRequest(const XCB::Region & reg) {
-        if(xcbAllowMessages()) {
+        if(xcbAllow_) {
             RootDisplay::rootDamageAddRegion(reg);
         }
     }
@@ -932,7 +915,7 @@ namespace LTSM::Connector {
         auto context = static_cast<ServerContext*>(peer->context);
 
         context->activated = true;
-        xcbDisableMessages(false);
+        xcbAllow_ = true;
 
         if(settings->Username) {
             std::string user, pass;
@@ -1050,7 +1033,7 @@ namespace LTSM::Connector {
 
         idleSessionReset();
 
-        if(xcbAllowMessages()) {
+        if(xcbAllow_) {
             xcbKeyboardEvent(flags, code);
         }
 
@@ -1062,7 +1045,7 @@ namespace LTSM::Connector {
 
         idleSessionReset();
 
-        if(xcbAllowMessages()) {
+        if(xcbAllow_) {
             xcbMouseEvent(flags, posx, posy);
         }
 
@@ -1093,11 +1076,11 @@ namespace LTSM::Connector {
         Application::debug(DebugType::App, "{}: allow: {}", NS_FuncNameV, allow);
 
         if(allow) {
-            xcbDisableMessages(false);
+            xcbAllow_ = true;
             auto region = RootDisplay::region();
             RootDisplay::rootDamageAddRegion(region);
         } else {
-            xcbDisableMessages(true);
+            xcbAllow_ = false;
         }
         return true;
     }

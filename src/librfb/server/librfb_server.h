@@ -65,7 +65,11 @@ namespace LTSM {
             enum : uint32_t {
                 DesktopResizeSupported = 1 << 20,
                 DesktopResizeProcessed = 1 << 21,
-                DesktopScreenDamaged = 1 << 22
+                DesktopScreenDamaged = 1 << 22,
+                SessionAuthenticated = 1 << 23,
+                DisplaySwitchProcessed = 1 << 24,
+                DisplayNoDamage = 1 << 25,
+                XcbAllowMessages = 1 << 26
             };
         }
 
@@ -179,6 +183,22 @@ namespace LTSM {
 
             bool serverDesktopScreenDamaged(void) const {
                 return isFlag(ServerFlags::DesktopScreenDamaged);
+            }
+
+            bool serverSessionAuthenticated(void) const {
+                return isFlag(ServerFlags::SessionAuthenticated);
+            }
+
+            bool serverDisplaySwitchProcessed(void) const {
+                return isFlag(ServerFlags::DisplaySwitchProcessed);
+            }
+
+            bool serverDisplayNoDamage(void) const {
+                return isFlag(ServerFlags::DisplayNoDamage);
+            }
+
+            bool serverXcbAllowMessages(void) const {
+                return isFlag(ServerFlags::XcbAllowMessages);
             }
         };
 

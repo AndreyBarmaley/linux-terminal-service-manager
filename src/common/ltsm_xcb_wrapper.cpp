@@ -563,8 +563,6 @@ namespace LTSM {
             Application::debug(DebugType::Xcb, "{}: extension, version: {}.{}",
                                NS_FuncNameV, reply->major_version, reply->minor_version);
         }
-
-        std::ranges::fill(keycodes, NULL_KEYCODE);
     }
 
     XCB::ModuleTest::~ModuleTest() {
@@ -582,6 +580,10 @@ namespace LTSM {
                 return false;
             }
 
+            if(type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE) {
+                pressed_[static_cast<uint8_t>(detail)] = (type == XCB_KEY_PRESS);
+            }
+
             return true;
         }
 
@@ -591,6 +593,16 @@ namespace LTSM {
     void XCB::ModuleTest::screenInputKeycode(xcb_keycode_t keycode, bool pressed) const {
         if(auto ptr = conn.lock()) {
             xcb_test_fake_input(ptr.get(), pressed ? XCB_KEY_PRESS : XCB_KEY_RELEASE, keycode, XCB_CURRENT_TIME, screen, 0, 0, 0);
+            xcb_flush(ptr.get());
+
+            pressed_[static_cast<uint8_t>(keycode)] = pressed;
+        }
+    }
+
+    void XCB::ModuleTest::screenInputKeycodeClick(xcb_keycode_t keycode) const {
+        if(auto ptr = conn.lock()) {
+            xcb_test_fake_input(ptr.get(), XCB_KEY_PRESS, keycode, XCB_CURRENT_TIME, screen, 0, 0, 0);
+            xcb_test_fake_input(ptr.get(), XCB_KEY_RELEASE, keycode, XCB_CURRENT_TIME, screen, 0, 0, 0);
             xcb_flush(ptr.get());
         }
     }
@@ -626,14 +638,20 @@ namespace LTSM {
             }
 
             // release pressed keys
-            for(auto & code : keycodes) {
-                if(code != NULL_KEYCODE) {
-                    xcb_test_fake_input(ptr.get(), XCB_KEY_RELEASE, code, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
-                    code = NULL_KEYCODE;
+            if(pressed_.any()) {
+                for(int it = 0; it < pressed_.size(); ++it) {
+                    if(! pressed_.test(it)) {
+                        continue;
+                    }
+
+                    xcb_test_fake_input(ptr.get(), XCB_KEY_RELEASE, it, XCB_CURRENT_TIME, screen, 0, 0, 0);
+                    pressed_.reset(it);
                 }
             }
 
-            xcb_flush(ptr.get());
+            // sync all
+            auto cookie = xcb_test_fake_input_checked(ptr.get(), XCB_BUTTON_RELEASE, 0, XCB_CURRENT_TIME, screen, 0, 0, 0);
+            [[maybe_unused]] auto err = GenericError(xcb_request_check(ptr.get(), cookie));
         }
     }
 
@@ -2744,13 +2762,12 @@ namespace LTSM {
         displayConnect(displayNum, modules, auth);
     }
 
-    XCB::Size XCB::RootDisplay::updateGeometrySize(void) const {
+    XCB::Size XCB::RootDisplay::updateGeometrySize(void) {
         auto xcbReply = getReplyFunc2(xcb_get_geometry, _conn.get(), _screen->root);
 
         if(const auto & reply = xcbReply.reply()) {
-            std::unique_lock guard{ _lockGeometry };
-            _screen->width_in_pixels = reply->width;
-            _screen->height_in_pixels = reply->height;
+            _geometry.exchange(update_geometry{reply->width, reply->height});
+            return {reply->width, reply->height};
         }
 
         return {_screen->width_in_pixels, _screen->height_in_pixels};
@@ -3062,23 +3079,23 @@ namespace LTSM {
     }
 
     XCB::Region XCB::RootDisplay::region(void) const {
-        std::shared_lock guard{ _lockGeometry };
-        return { 0, 0, _screen->width_in_pixels, _screen->height_in_pixels };
+        auto sz = _geometry.load();
+        return { 0, 0, sz.width, sz.height };
     }
 
     XCB::Size XCB::RootDisplay::size(void) const {
-        std::shared_lock guard{ _lockGeometry };
-        return { _screen->width_in_pixels, _screen->height_in_pixels };
+        auto sz = _geometry.load();
+        return { sz.width, sz.height };
     }
 
     uint16_t XCB::RootDisplay::width(void) const {
-        std::shared_lock guard{ _lockGeometry };
-        return _screen->width_in_pixels;
+        auto sz = _geometry.load();
+        return sz.width;
     }
 
     uint16_t XCB::RootDisplay::height(void) const {
-        std::shared_lock guard{ _lockGeometry };
-        return _screen->height_in_pixels;
+        auto sz = _geometry.load();
+        return sz.height;
     }
 
     xcb_window_t XCB::RootDisplay::root(void) const {

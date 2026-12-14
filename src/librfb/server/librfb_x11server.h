@@ -26,7 +26,8 @@
 
 #include <memory>
 #include <atomic>
-#include <mutex>
+
+#include <boost/unordered/unordered_flat_map.hpp>
 
 #include "librfb_server.h"
 
@@ -42,26 +43,22 @@ namespace LTSM {
             boost::asio::cancellation_signal rfb_cancel_;
             boost::asio::cancellation_signal send_cancel_;
             boost::asio::cancellation_signal srv_cancel_;
-            boost::asio::steady_timer force_update_;
             boost::asio::steady_timer clipboard_ready_;
 
-            std::chrono::time_point<std::chrono::steady_clock> frameTimePoint_;
-
-            std::atomic<xcb_rectangle_t> serverRegion_;
             std::atomic<xcb_rectangle_t> clientRegion_;
             std::atomic<xcb_rectangle_t> continueUpdateRegion_;
 
             std::atomic<uint16_t> randrSequence_{0};
             std::atomic<uint32_t> clientUpdateCursorSerial_{0};
-            std::unordered_map<uint32_t, XCB::Region> cursorsCache_;
+            boost::unordered_flat_map<uint32_t, XCB::Region> cursorsCache_;
 
             XCB::ShmIdShared shm;
 
-            int pressedMask_ = 0;
             int rfbExitCode_ = 0;
 	    const uint32_t fpsMax_ = 22;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;
+            uint16_t pressedButtons_ = 0;
 
           protected:
             boost::asio::awaitable<void> rfbStart(void);
@@ -120,10 +117,6 @@ namespace LTSM {
             // server interface
             virtual void stop(void) noexcept = 0;
 
-            virtual bool xcbAllowMessages(void) const = 0;
-            virtual void xcbDisableMessages(bool) = 0;
-            virtual bool xcbNoDamageOption(void) const = 0;
-
             virtual bool rfbClipboardEnable(void) const = 0;
             virtual SecurityInfo rfbSecurityInfo(void) const = 0;
             virtual int rfbUserKeycode(uint32_t) const = 0;
@@ -141,7 +134,7 @@ namespace LTSM {
           public:
             X11Server(boost::asio::io_context & ctx)
                 : RFB::ServerEncoder(ctx.get_executor()), ioc_{ctx}, signals_{ctx.get_executor()},
-                    force_update_{xcb_strand()}, clipboard_ready_{ctx.get_executor()} {}
+                    clipboard_ready_{ctx.get_executor()} {}
             ~X11Server() = default;
 
             boost::asio::awaitable<int> rfbCommunicationAwait(void);

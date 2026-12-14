@@ -972,11 +972,11 @@ namespace LTSM {
 
     asio::awaitable<void> RFB::ServerEncoder::recvKeyCodeAwait(void) {
         if(clientLtsmKeyboard()) {
-            const bool pressed = co_await stream_->async_recv_byte();
+            [[maybe_unused]] const auto pad1 = co_await stream_->async_recv_byte();
             const uint16_t scancode = co_await stream_->async_recv_be16();
             const uint32_t keycode = co_await stream_->async_recv_be32();
-            Application::debug(DebugType::Rfb, "{}: action {}, keysym: {:#010x}, scancode: {:#06x}", NS_FuncNameV, (pressed ? "pressed" : "released"), keycode, scancode);
-            serverRecvKeyEvent(pressed, keycode, scancode);
+            Application::debug(DebugType::Rfb, "{}: action: {}, keysym: {:#010x}, scancode: {:#06x}", NS_FuncNameV, "click", keycode, scancode);
+            serverRecvKeyEvent(true, keycode, scancode);
         } else {
             // RFB: 6.4.4
             const bool pressed = co_await stream_->async_recv_byte();

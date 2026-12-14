@@ -42,6 +42,10 @@ namespace LTSM {
             setFlag(RFB::ServerFlags::DesktopResizeSupported);
         }
 
+        if(config_->getBoolean("nodamage")) {
+            setFlag(RFB::ServerFlags::DisplayNoDamage);
+        }
+
         loadKeymap();
     }
 
@@ -71,18 +75,6 @@ namespace LTSM {
 
     bool Connector::X11VNC::rfbClipboardEnable(void) const {
         return config_->getBoolean("ClipBoard");
-    }
-
-    bool Connector::X11VNC::xcbNoDamageOption(void) const {
-        return config_->getBoolean("nodamage", false);
-    }
-
-    bool Connector::X11VNC::xcbAllowMessages(void) const {
-        return ! xcb_disable_;
-    }
-
-    void Connector::X11VNC::xcbDisableMessages(bool f) {
-        xcb_disable_ = f;
     }
 
     int Connector::X11VNC::rfbUserKeycode(uint32_t keysym) const {

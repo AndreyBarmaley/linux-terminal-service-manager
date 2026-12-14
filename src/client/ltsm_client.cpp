@@ -1071,7 +1071,13 @@ namespace LTSM {
 
         // sizeof(ke.keysym.scancode) = 4, sizeof(ke.keysym.sym) = 4
         const bool pressed = ke.state == SDL_PRESSED;
-        sendKeyEvent(pressed, ke.keysym.sym, ke.keysym.scancode);
+        const bool ltsmKeybSupport = true; // ENCODING_LTSM_KEYB
+
+        if(!ltsmKeybSupport) {
+            sendKeyEvent(ke.keysym.sym, pressed);
+        } else if(pressed) {
+            sendKeyClickEvent(ke.keysym.sym, ke.keysym.scancode);
+        }
     }
 
     enum LocalEvent { Resize = 776, ResizeCont = 777 };

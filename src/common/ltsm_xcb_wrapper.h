@@ -25,13 +25,12 @@
 
 #include <span>
 #include <list>
-#include <mutex>
+#include <bitset>
 #include <memory>
 #include <thread>
 #include <atomic>
 #include <vector>
 #include <string_view>
-#include <shared_mutex>
 #include <stdexcept>
 
 #include "xcb/xcb.h"
@@ -397,7 +396,7 @@ namespace LTSM {
 
         struct ModuleTest : ModuleExtension {
             xcb_window_t screen = 0;
-            std::array<xcb_keycode_t, 16> keycodes;
+            mutable std::bitset<256> pressed_;
 
             explicit ModuleTest(const ConnectionShared &, xcb_window_t win);
             ~ModuleTest();
@@ -406,6 +405,7 @@ namespace LTSM {
 
             void screenInputReset(void);
             void screenInputKeycode(xcb_keycode_t, bool pressed) const;
+            void screenInputKeycodeClick(xcb_keycode_t) const;
             void screenInputButton(uint8_t button, const Point &, bool pressed) const;
             void screenInputButtonClick(uint8_t button, const Point &) const;
             void screenInputMove(const Point &) const;
@@ -622,11 +622,17 @@ namespace LTSM {
         };
 
 #endif
-
         class Connector {
           protected:
             ConnectionShared _conn;
             const xcb_setup_t* _setup = nullptr;
+
+            struct update_geometry {
+                uint16_t width = 0;
+                uint16_t height = 0;
+            };
+
+            std::atomic<update_geometry> _geometry{};
 
 #ifdef LTSM_WITH_XCB_ERRORS
             std::unique_ptr<ErrorContext> _error;
@@ -690,8 +696,6 @@ namespace LTSM {
         enum InitModules { All = 0xFFFF, Shm = 0x0001, Damage = 0x0002, XFixes = 0x0004, RandR = 0x0008, Test = 0x0010, Xkb = 0x0020, SelCopy = 0x0040, SelPaste = 0x0080 };
 
         class RootDisplay : public Connector {
-            mutable std::shared_mutex _lockGeometry;
-
           protected:
             std::unique_ptr<ModuleShm> _modShm;
             std::unique_ptr<ModuleWindowFixes> _modWinFixes;
@@ -715,6 +719,7 @@ namespace LTSM {
             bool isRandrScreenNotify(const GenericEvent &) const;
             bool isRandrNotify(const GenericEvent &, const xcb_randr_notify_t &) const;
             bool isXkbNotify(const GenericEvent & ev, int notify) const;
+            Size updateGeometrySize(void);
 
           public:
             RootDisplay() = default;
@@ -769,7 +774,6 @@ namespace LTSM {
             bool rootDamageSubtrack(const Region &) const;
 
             GenericEvent pollEvent(void);
-            Size updateGeometrySize(void) const;
         };
     }
 }

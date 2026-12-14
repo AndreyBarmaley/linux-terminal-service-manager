@@ -807,25 +807,31 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendKeyEvent(bool pressed, uint32_t keysym, uint16_t scancode) {
-        Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, pressed: {}", NS_FuncNameV, keysym, (int) pressed);
-
+    void RFB::ClientDecoder::sendKeyClickEvent(uint32_t keysym, uint16_t scancode) {
         // support: ENCODING_LTSM_KEYB
-        const bool ltsmKeybSupport = true; 
+        Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, scancode: {:#010x}", NS_FuncNameV, keysym, scancode);
+
         StreamBuf sb(8);
 
-        if(ltsmKeybSupport) {
-            sb.writeInt8(RFB::CLIENT_EVENT_KEY).
-                writeInt8(pressed ? 1 : 0).
-                writeIntBE16(scancode).
-                writeIntBE32(keysym);
-        } else {
-            sb.writeInt8(RFB::CLIENT_EVENT_KEY).
-                writeInt8(pressed ? 1 : 0).
-                // padding
-                writeZero(2).
-                writeIntBE32(keysym);
-        }
+        sb.writeInt8(RFB::CLIENT_EVENT_KEY).
+            // padding
+            writeInt8(0).
+            writeIntBE16(scancode).
+            writeIntBE32(keysym);
+
+        asyncSendBuf(std::move(sb.rawbuf()));
+    }
+
+    void RFB::ClientDecoder::sendKeyEvent(uint32_t keysym, bool pressed) {
+        Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, pressed: {}", NS_FuncNameV, keysym, (int) pressed);
+
+        StreamBuf sb(8);
+
+        sb.writeInt8(RFB::CLIENT_EVENT_KEY).
+            writeInt8(pressed ? 1 : 0).
+            // padding
+            writeZero(2).
+            writeIntBE32(keysym);
 
         asyncSendBuf(std::move(sb.rawbuf()));
     }

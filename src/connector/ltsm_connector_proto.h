@@ -26,7 +26,6 @@
 
 #include <list>
 #include <exception>
-#include <unordered_map>
 
 #include "librfb_x11server.h"
 #include "ltsm_connector.h"
@@ -38,19 +37,13 @@ namespace LTSM::Connector {
 
     using TupleFileSize = sdbus::Struct<std::string, uint32_t>;
 
-    class ConnectorLtsm : public DBusProxy, public RFB::X11Server {
+    class ConnectorLtsm : public DBusProxy, public RFB::X11Server, protected KeyMap {
         boost::asio::strand<boost::asio::any_io_executor> transfer_strand_;
 
         PixelFormat serverPf_;
-        std::unordered_map<uint32_t, int> keymap_;
         std::list<TupleFileSize> transferPlanned_;
 
-        std::atomic<bool> switch_mode_{false};
-
         uint32_t frameRate_{16};
-        bool userSession_{false};
-        bool x11NoDamage_{false};
-
         std::once_flag stop_flag_;
 
       protected:
@@ -63,9 +56,6 @@ namespace LTSM::Connector {
         std::forward_list<std::string> serverDisabledEncodings(void) const override;
 
         // x11server
-        bool xcbNoDamageOption(void) const override;
-        void xcbDisableMessages(bool) override;
-        bool xcbAllowMessages(void) const override;
         uint32_t frameRateOption(void) const override;
 
         bool rfbClipboardEnable(void) const override;
@@ -111,8 +101,6 @@ namespace LTSM::Connector {
         bool noVncMode(void) const override;
 
       protected:
-        void loadKeymap(const std::string & file);
-
         boost::asio::awaitable<void> systemTransferFilesAwait(JsonObject jo);
         boost::asio::awaitable<void> transferFilesPartial(std::list<TupleFileSize>&&);
         boost::asio::awaitable<void> onLoginSuccessAwait(std::string userName, uint32_t userUid);

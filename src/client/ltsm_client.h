@@ -43,7 +43,7 @@
 #include "librfb_winclient.h"
 #endif
 
-#define LTSM_CLIENT_VERSION 20260610
+#define LTSM_CLIENT_VERSION 20261206
 
 namespace LTSM {
     struct ColorCursor {

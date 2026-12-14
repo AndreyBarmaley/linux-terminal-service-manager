@@ -24,7 +24,6 @@
 #define _LTSM_APPLICATION_
 
 #include <list>
-#include <mutex>
 #include <vector>
 #include <thread>
 #include <string>

@@ -42,7 +42,6 @@ namespace LTSM {
             std::string remoteaddr_;
 
             PixelFormat pf_;
-            std::atomic<bool> xcb_disable_{true};
 
           protected:
             void stop(void) noexcept final;
@@ -50,10 +49,6 @@ namespace LTSM {
             // rfb server encoding
             const PixelFormat & serverFormat(void) const override;
             std::forward_list<std::string> serverDisabledEncodings(void) const override;
-
-            bool xcbNoDamageOption(void) const override;
-            bool xcbAllowMessages(void) const override;
-            void xcbDisableMessages(bool) override;
 
             bool rfbClipboardEnable(void) const override;
             RFB::SecurityInfo rfbSecurityInfo(void) const override;
