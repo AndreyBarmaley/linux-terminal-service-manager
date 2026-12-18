@@ -303,19 +303,20 @@ namespace LTSM {
     }
 
     void AudioSessionBus::stop(void) {
-        std::call_once(stop_flag_, std::bind(&AudioSessionBus::stopContext, this));
+        if(stop_flag_.test_and_set()) {
+            return;
+        }
+        asio::post(ioc_, [this]() { stopContext(); });
     }
 
     void AudioSessionBus::stopContext(void) {
         sdbusLoopCancel();
 
         connect_cancel_.emit(asio::cancellation_type::terminal);
-        asio::post(ioc_, [this]() {
-            for(auto& ptr: clients_) {
-                ptr->cancel();
-            }
-            clients_.clear();
-        });
+        for(auto& ptr: clients_) {
+            ptr->cancel();
+        }
+        clients_.clear();
 
         system::error_code ec;
         signals_.cancel(ec);
@@ -329,7 +330,7 @@ namespace LTSM {
             for(;;) {
                 int signal = co_await signals_.async_wait(asio::use_awaitable);
                 if(signal == SIGTERM || signal == SIGINT) {
-                    asio::post(ioc_, std::bind(&AudioSessionBus::stop, this));
+                    stop();
                     co_return;
                 }
             }
@@ -351,7 +352,7 @@ namespace LTSM {
                     NS_FuncNameV, ec.message(), ec.value());
         } catch(const sdbus::Error& err) {
             Application::error("{}: failed, sdbus error: {}", NS_FuncNameV, err.getName());
-            asio::post(ioc_, std::bind(&AudioSessionBus::stop, this));
+            stop();
         }
     }
 
@@ -375,7 +376,7 @@ namespace LTSM {
 
     void AudioSessionBus::serviceShutdown(void) {
         Application::debug(DebugType::Dbus, "{}: pid: {}", NS_FuncNameV, getpid());
-        asio::post(ioc_, std::bind(&AudioSessionBus::stop, this));
+        stop();
     }
 
     void AudioSessionBus::setDebug(const std::string & level) {

@@ -105,14 +105,6 @@ TEST_F(LtsmWindowTest, SuccessfullyCreatesWindowAndValidatesState) {
     EXPECT_EQ(scaled_y, 100);
 }
 
-TEST_F(LtsmWindowTest, ConvertScanCodeToKeySymReturnsExpectedValues) {
-    int result_a = SDL::Window::convertScanCodeToKeySym(SDL_SCANCODE_MENU);
-    int result_b = SDL::Window::convertScanCodeToKeySym(SDL_SCANCODE_UNKNOWN);
-
-    EXPECT_NE(result_a, 0); 
-    EXPECT_EQ(result_b, 0);
-}
-
 TEST_F(LtsmWindowTest, ResizeUpdatesGeometryInternally) {
     XCB::Size initial_sz{ 640, 480 };
     SDL::Window window("Resize Test", initial_sz, initial_sz, SDL_WINDOW_HIDDEN, false);

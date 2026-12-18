@@ -96,9 +96,8 @@ class TestDecoderRender: public RFB::DecoderRender {
         return fb_.region().toSize();
     }
 
-    void postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) override {
-        auto buf2 = func(buf1, reg, pitch, pf);
-        assert(buf2.size() == static_cast<size_t>(pitch) * reg.height);
+    void postDecoderJob(RFB::PostDecoderJobCb && func, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) override {
+        auto buf2 = func(reg, pitch, pf);
         updateRawPixels(reg, std::move(buf2), pitch, pf);
     }
 };

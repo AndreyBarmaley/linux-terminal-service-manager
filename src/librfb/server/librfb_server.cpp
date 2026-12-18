@@ -972,18 +972,18 @@ namespace LTSM {
 
     asio::awaitable<void> RFB::ServerEncoder::recvKeyCodeAwait(void) {
         if(clientLtsmKeyboard()) {
-            [[maybe_unused]] const auto pad1 = co_await stream_->async_recv_byte();
-            const uint16_t scancode = co_await stream_->async_recv_be16();
-            const uint32_t keycode = co_await stream_->async_recv_be32();
-            Application::debug(DebugType::Rfb, "{}: action: {}, keysym: {:#010x}, scancode: {:#06x}", NS_FuncNameV, "click", keycode, scancode);
-            serverRecvKeyEvent(true, keycode, scancode);
+            const uint8_t mod = co_await stream_->async_recv_byte();
+            const uint16_t packed = co_await stream_->async_recv_be16();
+            const uint32_t keysym = co_await stream_->async_recv_be32();
+            Application::debug(DebugType::Rfb, "{}: action: {}, keysym: {:#010x}, packed: {:#06x}, mod: {:#04x}", NS_FuncNameV, "click", keysym, packed, mod);
+            serverRecvKeyClickEvent(keysym, packed, mod);
         } else {
             // RFB: 6.4.4
             const bool pressed = co_await stream_->async_recv_byte();
             [[maybe_unused]] const auto pad1 = co_await stream_->async_recv_be16();
-            const uint32_t keycode = co_await stream_->async_recv_be32();
-            Application::debug(DebugType::Rfb, "{}: action {}, keysym: {:#010x}", NS_FuncNameV, (pressed ? "pressed" : "released"), keycode);
-            serverRecvKeyEvent(pressed, keycode, 0);
+            const uint32_t keysym = co_await stream_->async_recv_be32();
+            Application::debug(DebugType::Rfb, "{}: action {}, keysym: {:#010x}", NS_FuncNameV, (pressed ? "pressed" : "released"), keysym);
+            serverRecvKeyEvent(pressed, keysym);
         }
 
         co_return;
@@ -1315,8 +1315,8 @@ namespace LTSM {
                 break;
         }
 
-        encoderInitEvent(encoder_.get());
         Application::notice("{}: select encoding: {}", NS_FuncNameV, RFB::encodingName(encoder_->getType()));
+        serverEncoderInitEvent(compatible);
     }
 
     /* pseudo encodings DesktopSize/Extended */

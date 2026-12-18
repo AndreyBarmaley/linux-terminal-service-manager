@@ -483,9 +483,7 @@ namespace LTSM::DisplaySession {
 
     void DBusAdaptor::serviceShutdown(void) {
         Application::debug(DebugType::Dbus, "{}: pid: {}", NS_FuncNameV, getpid());
-        asio::post(ioc_, [self = shared_from_this()]() {
-            self->stop();
-        });
+        stop();
     }
 
     void DBusAdaptor::setDebug(const std::string & level) {
@@ -631,11 +629,11 @@ namespace LTSM::DisplaySession {
     }
 
     void DBusAdaptor::stop(void) noexcept {
-        std::call_once(stop_flag_, [this]() {
-            try {
-                stopContexts();
-            } catch(const std::exception &) {
-            }
+        if(stop_flag_.test_and_set()) {
+            return;
+        }
+        asio::post(ioc_, [self = shared_from_this()]() {
+            self->stopContexts();
         });
     }
 
@@ -674,9 +672,7 @@ namespace LTSM::DisplaySession {
 
                 if(signal == SIGTERM || signal == SIGINT) {
                     Application::info("{}: signal shutdown...", NS_FuncNameV);
-                    asio::post(ioc_, [self = shared_from_this()]() {
-                        self->stop();
-                    });
+                    stop();
                     co_return;
                 }
             }

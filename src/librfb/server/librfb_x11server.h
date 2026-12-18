@@ -30,6 +30,7 @@
 #include <boost/unordered/unordered_flat_map.hpp>
 
 #include "librfb_server.h"
+#include "ltsm_xcb_keysyms.h"
 
 namespace LTSM {
     namespace RFB {
@@ -45,6 +46,8 @@ namespace LTSM {
             boost::asio::cancellation_signal srv_cancel_;
             boost::asio::steady_timer clipboard_ready_;
 
+            std::unique_ptr<ModuleKeySyms> mod_keysyms_;
+
             std::atomic<xcb_rectangle_t> clientRegion_;
             std::atomic<xcb_rectangle_t> continueUpdateRegion_;
 
@@ -53,12 +56,14 @@ namespace LTSM {
             boost::unordered_flat_map<uint32_t, XCB::Region> cursorsCache_;
 
             XCB::ShmIdShared shm;
+            std::optional<TimePoint> damage_tp_;
 
             int rfbExitCode_ = 0;
 	    const uint32_t fpsMax_ = 22;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;
             uint16_t pressedButtons_ = 0;
+            uint16_t pressedModKeys_ = 0;
 
           protected:
             boost::asio::awaitable<void> rfbStart(void);
@@ -88,6 +93,7 @@ namespace LTSM {
             // server encoder
             void serverScreenUpdateRequest(void) override;
             void serverScreenUpdateRequest(const XCB::Region &) override;
+            void serverEncoderInitEvent(int enc) override;
             XcbFrameBuffer serverFrameBuffer(const XCB::Region &) const override;
             
             // ext clipboard
@@ -142,7 +148,8 @@ namespace LTSM {
             // server encoder events
             void serverRecvPixelFormatEvent(const PixelFormat &, bool bigEndian) override;
             void serverRecvSetEncodingsEvent(const std::vector<int> &) override;
-            void serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) override;
+            void serverRecvKeyEvent(bool pressed, uint32_t keysym) override;
+            void serverRecvKeyClickEvent(uint32_t keysym, uint16_t scancode, uint8_t mod) override;
             void serverRecvPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) override;
             void serverRecvCutTextEvent(std::vector<uint8_t> &&) override;
             void serverRecvFBUpdateEvent(bool incremental, const XCB::Region &) override;

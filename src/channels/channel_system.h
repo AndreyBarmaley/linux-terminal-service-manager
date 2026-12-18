@@ -81,6 +81,7 @@ namespace LTSM {
         explicit channel_error(std::string_view what) : std::runtime_error(view2string(what)) {}
     };
 
+    using TimePoint = std::chrono::time_point<std::chrono::steady_clock>;
     using CID = uint8_t;
     constexpr CID ChannelTypeSystem = 0;
     constexpr CID ChannelTypeReserved = 0xFF;
@@ -265,7 +266,6 @@ namespace LTSM {
             }
         };
 
-        using TimePoint = std::chrono::time_point<std::chrono::steady_clock>;
         using ConnectorBasePtr = std::shared_ptr<ConnectorBase>;
 
         class AsyncConnectorBase : public ConnectorBase {
@@ -459,7 +459,7 @@ namespace LTSM {
             std::forward_list<AudioFormat> formats;
             const AudioFormat* format = nullptr;
 
-            std::unique_ptr<TimePoint> silent;
+            std::optional<TimePoint> silent;
 
             std::unique_ptr<AudioPlayer> player;
             std::unique_ptr<AudioDecoder::BaseDecoder> decoder;

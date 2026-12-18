@@ -247,6 +247,7 @@ namespace LTSM {
 
             virtual void serverScreenUpdateRequest(void /* full update */) = 0;
             virtual void serverScreenUpdateRequest(const XCB::Region &) = 0;
+            virtual void serverEncoderInitEvent(int enc) = 0;
 
             //
             std::string serverEncryptionInfo(void) const;
@@ -327,16 +328,15 @@ namespace LTSM {
                 return false;
             }
 
-            virtual void encoderInitEvent(EncodingBase*) { /* empty */ }
-
-            virtual uint32_t frameRateOption(void) const {
+            virtual uint16_t frameRateOption(void) const {
                 return 16;
             }
 
             // server encoder events
             virtual void serverRecvPixelFormatEvent(const PixelFormat &, bool bigEndian) { /* empty */ }
             virtual void serverRecvSetEncodingsEvent(const std::vector<int> &) { /* empty */ }
-            virtual void serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) { /* empty */ }
+            virtual void serverRecvKeyEvent(bool pressed, uint32_t keysym) { /* empty */ }
+            virtual void serverRecvKeyClickEvent(uint32_t keysym, uint16_t packed, uint8_t mod) { /* empty */ }
             virtual void serverRecvPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy) { /* empty */ }
             virtual void serverRecvCutTextEvent(std::vector<uint8_t> &&) { /* empty */ }
             virtual void serverRecvFBUpdateEvent(bool incremental, const XCB::Region &) { /* empty */ }

@@ -61,7 +61,7 @@ namespace LTSM {
 
             boost::asio::awaitable<void> connectorHandshakeVersionAwait(void) override;
 
-            uint32_t frameRateOption(void) const override {
+            uint16_t frameRateOption(void) const override {
                 return 16;
             }
 

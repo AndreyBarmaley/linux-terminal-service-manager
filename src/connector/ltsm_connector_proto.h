@@ -43,12 +43,12 @@ namespace LTSM::Connector {
         PixelFormat serverPf_;
         std::list<TupleFileSize> transferPlanned_;
 
-        uint32_t frameRate_{16};
-        std::once_flag stop_flag_;
+        std::atomic<uint16_t> frameRate_{16};
+        std::atomic_flag stop_flag_{false};
 
       protected:
         void stop(void) noexcept final;
-        void asioStop(void) noexcept;
+        void asioStop(void);
 
         // rfb server encoding
         const PixelFormat & serverFormat(void) const override;
@@ -56,13 +56,14 @@ namespace LTSM::Connector {
         std::forward_list<std::string> serverDisabledEncodings(void) const override;
 
         // x11server
-        uint32_t frameRateOption(void) const override;
+        uint16_t frameRateOption(void) const override;
 
         bool rfbClipboardEnable(void) const override;
         RFB::SecurityInfo rfbSecurityInfo(void) const override;
         int rfbUserKeycode(uint32_t) const override;
 
-        void serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) override;
+        void serverRecvKeyEvent(bool pressed, uint32_t keysym) override;
+        void serverRecvKeyClickEvent(uint32_t keysym, uint16_t packed, uint8_t mod) override;
         void serverRecvPointerEvent(uint8_t mask, uint16_t posx, uint16_t posy) override;
         void serverScreenUpdateRequest(const XCB::Region&) override;
 
@@ -108,7 +109,7 @@ namespace LTSM::Connector {
 
       public:
         ConnectorLtsm(const std::filesystem::path & confile, bool debug);
-        ~ConnectorLtsm();
+        ~ConnectorLtsm() = default;
 
         int start(void) final;
 

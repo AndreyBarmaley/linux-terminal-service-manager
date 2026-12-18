@@ -305,27 +305,6 @@ namespace LTSM {
             return n & ~(alignment - 1);
         }
 
-        // Timeout
-        template<typename TimeType = std::chrono::milliseconds>
-        struct TimePoint {
-            std::chrono::steady_clock::time_point tp;
-            TimeType dt;
-
-            explicit TimePoint(TimeType val) : tp(std::chrono::steady_clock::now()), dt(val) {
-            }
-
-            bool check(void) {
-                auto now = std::chrono::steady_clock::now();
-
-                if(dt < now - tp) {
-                    tp = now;
-                    return true;
-                }
-
-                return false;
-            }
-        };
-
         //
         template <class TimeType, class Func>
         bool waitCallable(uint32_t delay, uint32_t pause, Func&& call) {

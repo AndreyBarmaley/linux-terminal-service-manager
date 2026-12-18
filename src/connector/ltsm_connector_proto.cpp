@@ -42,10 +42,6 @@ namespace LTSM::Connector {
         setFlag(RFB::ServerFlags::DesktopResizeSupported);
     }
 
-    ConnectorLtsm::~ConnectorLtsm() {
-        stop();
-    }
-
     int ConnectorLtsm::start(void) {
         if(0 >= busGetServiceVersion()) {
             Application::error("{}: bus service failure", NS_FuncNameV);
@@ -61,14 +57,16 @@ namespace LTSM::Connector {
         return 0;
     }
 
-    void ConnectorLtsm::stop(void) noexcept {
-        std::call_once(stop_flag_, [this](){
-            asioStop();
-        });
+    void ConnectorLtsm::stop(void) noexcept{
+        if(stop_flag_.test_and_set()) {
+            return;
+        }
+        asio::post(ioc(), [this]() { asioStop(); });
     }
 
-    void ConnectorLtsm::asioStop(void) noexcept {
+    void ConnectorLtsm::asioStop(void) {
         try {
+            Application::info("{}: connector stopping, display: {}", NS_FuncNameV, displayNum());
             if(0 < displayNum()) {
                 busConnectorTerminated(displayNum(), getpid());
                 clientDisconnectedEvent(displayNum());
@@ -76,11 +74,9 @@ namespace LTSM::Connector {
 
             X11Server::rfbStop();
             DBusProxy::asioStop();
-            ioc().stop();
 
-            Application::debug(DebugType::App, "{}: connector shutdown, display: {}", NS_FuncNameV, displayNum());
         } catch(const std::exception & err) {
-            Application::warning("{}: connector error: {}", NS_FuncNameV, err.what());
+            Application::warning("{}: exception: {}", NS_FuncNameV, err.what());
         }
     }
 
@@ -185,7 +181,7 @@ namespace LTSM::Connector {
                     std::rethrow_exception(ptr); 
                 } catch (const std::exception& err) {
                     Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-                    asio::post(ioc(), std::bind(&ConnectorLtsm::stop, this));
+                    stop();
                 }
             }
         });
@@ -199,7 +195,7 @@ namespace LTSM::Connector {
             }
 
             Application::notice("{}: dbus signal, display: {}", NS_FuncNameV, display);
-            asio::post(ioc(), std::bind(&ConnectorLtsm::stop, this));
+            stop();
         }
     }
 
@@ -333,18 +329,23 @@ namespace LTSM::Connector {
         return config().getBoolean("vnc:clipboard");
     }
 
-    uint32_t ConnectorLtsm::frameRateOption(void) const {
-        constexpr uint32_t minFps = 5;
-        constexpr uint32_t maxFps = 20;
-        return std::clamp(frameRate_, minFps, maxFps);
+    uint16_t ConnectorLtsm::frameRateOption(void) const {
+        constexpr uint16_t minFps = 5;
+        constexpr uint16_t maxFps = 25;
+        return std::clamp(frameRate_.load(), minFps, maxFps);
     }
 
     int ConnectorLtsm::rfbUserKeycode(uint32_t keysym) const {
         return findKeysym(keysym);
     }
 
-    void ConnectorLtsm::serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) {
-        X11Server::serverRecvKeyEvent(pressed, keycode, scancode);
+    void ConnectorLtsm::serverRecvKeyEvent(bool pressed, uint32_t keysym) {
+        X11Server::serverRecvKeyEvent(pressed, keysym);
+        idleSessionReset();
+    }
+
+    void ConnectorLtsm::serverRecvKeyClickEvent(uint32_t keysym, uint16_t packed, uint8_t mod) {
+        X11Server::serverRecvKeyClickEvent(keysym, packed, mod);
         idleSessionReset();
     }
 
@@ -389,14 +390,12 @@ namespace LTSM::Connector {
             [[maybe_unused]] int clientVersion = opts->getInteger("ltsm:client", 0);
             frameRate_ = opts->getInteger("frame:rate", frameRate_);
 
-            setFlag(RFB::ServerFlags::DisplayNoDamage,
-                    opts->getBoolean("x11:nodamage", serverDisplayNoDamage()));
+            if(opts->getBoolean("x11:nodamage", false)) {
+                Application::notice("{}: apply: {}", NS_FuncNameV, "x11:nodamage");
+                setFlag(RFB::ServerFlags::DisplayNoDamage);
+            }
 
             setEncodingOptions(opts->getStdListForward<std::string>("enc:opts"), frameRateOption());
-
-            if(serverDisplayNoDamage() && ! XCB::RootDisplay::hasError()) {
-                XCB::RootDisplay::extensionDisable(XCB::Module::DAMAGE);
-            }
         }
     }
 
@@ -517,17 +516,12 @@ namespace LTSM::Connector {
         asio::steady_timer timer(ex, std::chrono::seconds(1));
 
         size_t freeChannels = countFreeChannels() / 3;
-        using TimePointSeconds = Tools::TimePoint<std::chrono::seconds>;
-        std::unique_ptr<TimePointSeconds> partial;
+        TimePoint partial = std::chrono::steady_clock::now();
         auto it1 = files.begin();
 
         while(it1 != files.end()) {
             // wait 5s
-            if(! partial || partial->check()) {
-                if(! partial) {
-                    partial = std::make_unique<TimePointSeconds>(5s);
-                }
-
+            if((std::chrono::steady_clock::now() - partial) > 5s) {
                 if(freeChannels > countFreeChannels()) {
                     continue;
                 }

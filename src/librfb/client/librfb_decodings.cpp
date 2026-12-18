@@ -485,11 +485,13 @@ namespace LTSM {
     void RFB::DecodingLZ4::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
+        auto runJob = [this, buf=std::move(buf)](const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+            return decodeLZ4(buf, reg, pitch, pf);
+        };
+
         const uint32_t pitch = rend.serverFormat().bytePerPixel() * reg.width;
-        auto runJob = std::bind(&DecodingLZ4::decodeLZ4, this,
-                                std::placeholders::_1, std::placeholders::_2, std::placeholders::_3, std::placeholders::_4);
         // move job to thread pool
-        rend.postDecoderJob(std::move(runJob), std::move(buf), reg, pitch, rend.serverFormat());
+        rend.postDecoderJob(std::move(runJob), reg, pitch, rend.serverFormat());
     }
 
     std::vector<uint8_t> lz4DecompressSafe(std::span<const uint8_t> buf, size_t outlen) {
@@ -513,13 +515,14 @@ namespace LTSM {
     void RFB::DecodingTJPG::updateRegionBuf(std::vector<uint8_t> && buf, DecoderRender & rend, const XCB::Region & reg) {
         Application::debug(DebugType::Enc, "{}: decoding region: {}, data length: {}", NS_FuncNameV, reg, buf.size());
 
-        const uint32_t pitch = reg.width * tjPixelSize[pixfmt];
-        auto runJob = std::bind(&DecodingTJPG::decodeJPG, this,
-                                std::placeholders::_1, std::placeholders::_2, std::placeholders::_3, std::placeholders::_4);
         // format transformed: jpg pixel data only in this format
-        const PixelFormat jpgFormat = platformBigEndian() ? XRGB32 : BGRX32;
+        auto runJob = [this, buf=std::move(buf)](const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+            return decodeJPG(buf, reg, pitch, pf);
+        };
+
+        const uint32_t pitch = reg.width * tjPixelSize[pixfmt];
         // move job to thread pool
-        rend.postDecoderJob(std::move(runJob), std::move(buf), reg, pitch, jpgFormat);
+        rend.postDecoderJob(std::move(runJob), reg, pitch, jpgFormat);
     }
 
     std::vector<uint8_t> RFB::DecodingTJPG::decodeJPG(const std::vector<uint8_t> & buf, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) const {
@@ -557,10 +560,11 @@ namespace LTSM {
 
         if(isZQOI()) {
 #ifdef LTSM_DECODING_LZ4
-            auto runJob = std::bind(&DecodingQOI::decodeZQOI, this,
-                                std::placeholders::_1, std::placeholders::_2, std::placeholders::_3, std::placeholders::_4);
+            auto runJob = [this, buf=std::move(buf)](const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+                return decodeZQOI(buf, reg, pitch, pf);
+            };
             // move job to thread pool
-            rend.postDecoderJob(std::move(runJob), std::move(buf), reg, pitch, rend.serverFormat());
+            rend.postDecoderJob(std::move(runJob), reg, pitch, rend.serverFormat());
             return;
 #else
             Application::error("{}: {} failed", NS_FuncNameV, "encoding type");
@@ -568,10 +572,11 @@ namespace LTSM {
 #endif
         }
 
-        auto runJob = std::bind(&DecodingQOI::decodeBGRx, this,
-                                std::placeholders::_1, std::placeholders::_2, std::placeholders::_3, std::placeholders::_4);
+        auto runJob = [this, buf=std::move(buf)](const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+            return decodeBGRx(buf, reg, pitch, pf);
+        };
         // move job to thread pool
-        rend.postDecoderJob(std::move(runJob), std::move(buf), reg, pitch, rend.serverFormat());
+        rend.postDecoderJob(std::move(runJob), reg, pitch, rend.serverFormat());
     }
 
     namespace QOI {

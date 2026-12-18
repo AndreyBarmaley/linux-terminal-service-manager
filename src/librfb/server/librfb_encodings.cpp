@@ -806,13 +806,13 @@ namespace LTSM {
 	    st.serverFormat() == st.clientFormat()) {
     	    bb = zlib_->deflateData(fb.span(), Z_SYNC_FLUSH);
 	} else {
-            bb = EncodePacket::getRawRegionPixels(st, reg, fb);
+            bb = EncodePacket::getRawRegionPixels(st, reg - top, fb);
             bb = zlib_->deflateData(bb, Z_SYNC_FLUSH);
         }
 
         // make encoder region packet
         EncodePacket sb(bb.size(), true /* type v2 */);
-        sb.writeHeader(getType(), reg + top);
+        sb.writeHeader(getType(), reg);
         sb.writeData(bb);
         sb.closePacketV2(bb.size());
 

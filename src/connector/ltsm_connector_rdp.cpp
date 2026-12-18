@@ -227,189 +227,190 @@ namespace LTSM::Connector {
     }
 
     // FreeRdp
-    struct FreeRdpEvents {
-        freerdp_peer* peer = nullptr;
-        ServerContext* context = nullptr;
+    FreeRdpEvents::FreeRdpEvents(int clientFd, const std::string & remoteaddr, const JsonObject & config,
+                                 ConnectorRdp* connector)
+        : peer(nullptr), context(nullptr) {
 
-        FreeRdpEvents(int clientFd, const std::string & remoteaddr, const JsonObject & config,
-                        ConnectorRdp* connector)
-            : peer(nullptr), context(nullptr) {
+        winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
+        WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi());
 
-            winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
-            WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi());
+        // init freerdp log system
+        if(auto log = WLog_GetRoot()) {
+            WLog_SetLogAppenderType(log, WLOG_APPENDER_SYSLOG);
+            auto str = Tools::lower(config.getString("rdp:wlog:level"));
+            int type = WLOG_ERROR;
 
-            // init freerdp log system
-            if(auto log = WLog_GetRoot()) {
-                WLog_SetLogAppenderType(log, WLOG_APPENDER_SYSLOG);
-                auto str = Tools::lower(config.getString("rdp:wlog:level"));
-                int type = WLOG_ERROR;
-
-                if(str == "trace") {
-                    type = WLOG_TRACE;
-                } else if(str == "debug") {
-                    type = WLOG_DEBUG;
-                } else if(str == "info") {
-                    type = WLOG_INFO;
-                } else if(str == "warn") {
-                    type = WLOG_WARN;
-                } else if(str == "error") {
-                    type = WLOG_ERROR;
-                } else if(str == "fatal") {
-                    type = WLOG_FATAL;
-                } else if(str == "off") {
-                    type = WLOG_OFF;
-                }
-
-                WLog_SetLogLevel(log, type);
+            if(str == "trace") {
+                type = WLOG_TRACE;
+            } else if(str == "debug") {
+                type = WLOG_DEBUG;
+            } else if(str == "info") {
+                type = WLOG_INFO;
+            } else if(str == "warn") {
+                type = WLOG_WARN;
+            } else if(str == "error") {
+                type = WLOG_ERROR;
+            } else if(str == "fatal") {
+                type = WLOG_FATAL;
+            } else if(str == "off") {
+                type = WLOG_OFF;
             }
 
-            Application::info("{}: FreeRDP API version usage: {}, winpr: {}", NS_FuncNameV, FREERDP_VERSION_FULL, WINPR_VERSION_FULL);
+            WLog_SetLogLevel(log, type);
+        }
 
-            peer = freerdp_peer_new(clientFd);
-            if(! peer) {
-                Application::error("{}: {} failed", NS_FuncNameV, "freerdp_peer_new");
-                throw rdp_error(NS_FuncNameS);
-            }
+        Application::info("{}: FreeRDP API version usage: {}, winpr: {}", NS_FuncNameV, FREERDP_VERSION_FULL, WINPR_VERSION_FULL);
 
-            peer->local = TRUE;
-            std::copy_n(remoteaddr.begin(), std::min(sizeof(peer->hostname), remoteaddr.size()), peer->hostname);
-            // init context
-            peer->ContextSize = sizeof(ServerContext);
-            peer->ContextNew = (psPeerContextNew) ServerContextNew;
-            peer->ContextFree = (psPeerContextFree) ServerContextFree;
+        peer = freerdp_peer_new(clientFd);
 
-            if(! freerdp_peer_context_new(peer)) {
-                Application::error("{}: {} failed", NS_FuncNameV, "freerdp_peer_context_new");
-                throw rdp_error(NS_FuncNameS);
-            }
+        if(! peer) {
+            Application::error("{}: {} failed", NS_FuncNameV, "freerdp_peer_new");
+            throw rdp_error(NS_FuncNameS);
+        }
 
-            Application::debug(DebugType::App, "{}: peer context: {}, server context: {}",
-                    NS_FuncNameV, fmt::ptr(peer), fmt::ptr(peer->context));
+        peer->local = TRUE;
+        std::copy_n(remoteaddr.begin(), std::min(sizeof(peer->hostname), remoteaddr.size()), peer->hostname);
+        // init context
+        peer->ContextSize = sizeof(ServerContext);
+        peer->ContextNew = (psPeerContextNew) ServerContextNew;
+        peer->ContextFree = (psPeerContextFree) ServerContextFree;
 
-            context = static_cast<ServerContext*>(peer->context);
-            context->connector = connector;
-            context->clipboard = false;
+        if(! freerdp_peer_context_new(peer)) {
+            Application::error("{}: {} failed", NS_FuncNameV, "freerdp_peer_context_new");
+            throw rdp_error(NS_FuncNameS);
+        }
 
-            auto certfile = connector->checkFileOption("rdp:server:certfile");
+        Application::debug(DebugType::App, "{}: peer context: {}, server context: {}",
+                           NS_FuncNameV, fmt::ptr(peer), fmt::ptr(peer->context));
+
+        context = static_cast<ServerContext*>(peer->context);
+        context->connector = connector;
+        context->clipboard = false;
+
+        auto certfile = connector->checkFileOption("rdp:server:certfile");
 #if defined(FREERDP3_API)
-            auto settings = peer->context->settings;
+        auto settings = peer->context->settings;
 #else
-            auto settings = peer->settings;
+        auto settings = peer->settings;
 #endif
 
-            if(certfile.size()) {
+        if(certfile.size()) {
 #if defined(FREERDP3_API)
-                if(auto cert = freerdp_certificate_new_from_file(certfile.c_str())) {
-                    freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, cert, 1);
-                    Application::info("{}: server cert: {}", NS_FuncNameV, certfile);
-                }
-#else
-                settings->CertificateFile = strdup(certfile.c_str());
+
+            if(auto cert = freerdp_certificate_new_from_file(certfile.c_str())) {
+                freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, cert, 1);
                 Application::info("{}: server cert: {}", NS_FuncNameV, certfile);
-#endif
             }
 
-            auto keyfile = connector->checkFileOption("rdp:server:keyfile");
-
-            if(keyfile.size()) {
-#if defined(FREERDP3_API)
-                if(auto key = freerdp_key_new_from_file(keyfile.c_str())) {
-                    freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerRsaKey, key, 1);
-                    Application::info("{}: server key: {}", NS_FuncNameV, keyfile);
-                }
 #else
-                settings->PrivateKeyFile = strdup(keyfile.c_str());
-                //settings->RdpKeyFile = strdup(keyfile.c_str());
+            settings->CertificateFile = strdup(certfile.c_str());
+            Application::info("{}: server cert: {}", NS_FuncNameV, certfile);
+#endif
+        }
+
+        auto keyfile = connector->checkFileOption("rdp:server:keyfile");
+
+        if(keyfile.size()) {
+#if defined(FREERDP3_API)
+
+            if(auto key = freerdp_key_new_from_file(keyfile.c_str())) {
+                freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerRsaKey, key, 1);
                 Application::info("{}: server key: {}", NS_FuncNameV, keyfile);
-#endif
             }
 
-            int encryptionLevel = ENCRYPTION_LEVEL_NONE;
-            auto paramencryptionLevel = Tools::lower(config.getString("rdp:encryption:level", "compatible"));
-
-            if(paramencryptionLevel == "high") {
-                encryptionLevel = ENCRYPTION_LEVEL_HIGH;
-            } else if(paramencryptionLevel == "low") {
-                encryptionLevel = ENCRYPTION_LEVEL_LOW;
-            } else if(paramencryptionLevel == "fips") {
-                encryptionLevel = ENCRYPTION_LEVEL_FIPS;
-            } else {
-                encryptionLevel = ENCRYPTION_LEVEL_CLIENT_COMPATIBLE;
-            }
-
-            peer->PostConnect = rdpServerPostConnectCb;
-            peer->Activate = rdpServerActivateCb;
-            peer->Close = rdpServerCloseCb;
-            peer->Disconnect = rdpServerDisconnectCb;
-            peer->Capabilities = rdpServerCapabilitiesCb;
-            peer->AdjustMonitorsLayout = rdpServerAdjustMonitorsLayoutCb;
-            peer->ClientCapabilities = rdpServerClientCapabilitiesCb;
-#if defined(FREERDP3_API)
-            peer->context->input->KeyboardEvent = rdpServerKeyboardEventCb;
-            peer->context->input->MouseEvent = rdpServerMouseEventCb;
-            peer->context->update->RefreshRect = rdpServerRefreshRectCb;
-            peer->context->update->SuppressOutput = rdpServerSuppressOutputCb;
 #else
-            peer->input->KeyboardEvent = rdpServerKeyboardEventCb;
-            peer->input->MouseEvent = rdpServerMouseEventCb;
-            peer->update->RefreshRect = rdpServerRefreshRectCb;
-            peer->update->SuppressOutput = rdpServerSuppressOutputCb;
+            settings->PrivateKeyFile = strdup(keyfile.c_str());
+            //settings->RdpKeyFile = strdup(keyfile.c_str());
+            Application::info("{}: server key: {}", NS_FuncNameV, keyfile);
+#endif
+        }
+
+        int encryptionLevel = ENCRYPTION_LEVEL_NONE;
+        auto paramencryptionLevel = Tools::lower(config.getString("rdp:encryption:level", "compatible"));
+
+        if(paramencryptionLevel == "high") {
+            encryptionLevel = ENCRYPTION_LEVEL_HIGH;
+        } else if(paramencryptionLevel == "low") {
+            encryptionLevel = ENCRYPTION_LEVEL_LOW;
+        } else if(paramencryptionLevel == "fips") {
+            encryptionLevel = ENCRYPTION_LEVEL_FIPS;
+        } else {
+            encryptionLevel = ENCRYPTION_LEVEL_CLIENT_COMPATIBLE;
+        }
+
+        peer->PostConnect = rdpServerPostConnectCb;
+        peer->Activate = rdpServerActivateCb;
+        peer->Close = rdpServerCloseCb;
+        peer->Disconnect = rdpServerDisconnectCb;
+        peer->Capabilities = rdpServerCapabilitiesCb;
+        peer->AdjustMonitorsLayout = rdpServerAdjustMonitorsLayoutCb;
+        peer->ClientCapabilities = rdpServerClientCapabilitiesCb;
+#if defined(FREERDP3_API)
+        peer->context->input->KeyboardEvent = rdpServerKeyboardEventCb;
+        peer->context->input->MouseEvent = rdpServerMouseEventCb;
+        peer->context->update->RefreshRect = rdpServerRefreshRectCb;
+        peer->context->update->SuppressOutput = rdpServerSuppressOutputCb;
+#else
+        peer->input->KeyboardEvent = rdpServerKeyboardEventCb;
+        peer->input->MouseEvent = rdpServerMouseEventCb;
+        peer->update->RefreshRect = rdpServerRefreshRectCb;
+        peer->update->SuppressOutput = rdpServerSuppressOutputCb;
 #endif
 
-            settings->RdpSecurity = config.getBoolean("rdp:security:rdp", true) ? TRUE : FALSE;
-            settings->TlsSecurity = config.getBoolean("rdp:security:tls", true) ? TRUE : FALSE;
-            settings->NlaSecurity = config.getBoolean("rdp:security:nla", false) ? TRUE : FALSE;
-            settings->TlsSecLevel = config.getInteger("rdp:tls:level", 1);
-            settings->ExtSecurity = FALSE;
-            settings->UseRdpSecurityLayer = FALSE;
-            settings->EncryptionLevel = encryptionLevel;
-            settings->NSCodec = FALSE;
-            settings->RemoteFxCodec = FALSE;
-            settings->RefreshRect = TRUE;
-            settings->SuppressOutput = TRUE;
-            settings->FrameMarkerCommandEnabled = TRUE;
-            settings->SurfaceFrameMarkerEnabled = TRUE;
+        settings->RdpSecurity = config.getBoolean("rdp:security:rdp", true) ? TRUE : FALSE;
+        settings->TlsSecurity = config.getBoolean("rdp:security:tls", true) ? TRUE : FALSE;
+        settings->NlaSecurity = config.getBoolean("rdp:security:nla", false) ? TRUE : FALSE;
+        settings->TlsSecLevel = config.getInteger("rdp:tls:level", 1);
+        settings->ExtSecurity = FALSE;
+        settings->UseRdpSecurityLayer = FALSE;
+        settings->EncryptionLevel = encryptionLevel;
+        settings->NSCodec = FALSE;
+        settings->RemoteFxCodec = FALSE;
+        settings->RefreshRect = TRUE;
+        settings->SuppressOutput = TRUE;
+        settings->FrameMarkerCommandEnabled = TRUE;
+        settings->SurfaceFrameMarkerEnabled = TRUE;
 
-            if(! peer->Initialize(peer)) {
-                Application::error("{}: {} failed", NS_FuncNameV, "Peer::Initialize");
-                throw rdp_error(NS_FuncNameS);
-            }
+        if(! peer->Initialize(peer)) {
+            Application::error("{}: {} failed", NS_FuncNameV, "Peer::Initialize");
+            throw rdp_error(NS_FuncNameS);
         }
+    }
 
-        ~FreeRdpEvents() {
-            if(peer) {
-                if(peer->context) {
-                    freerdp_peer_context_free(peer);
-                }
-                freerdp_peer_free(peer);
-            }
-        }
-
-        bool isActivated(void) const {
-            return context ? context->activated : false;
-        }
-
-        void peerDisconnect() {
-            if(peer) {
-                peer->Disconnect(peer);
-            }
-        }
-
-        bool poolEvents(void) {
-            if(! peer->CheckFileDescriptor(peer)) {
-                Application::error("{}: {} failed", NS_FuncNameV, "Peer::CheckFileDescriptor");
-                return false;
+    FreeRdpEvents::~FreeRdpEvents() {
+        if(peer) {
+            if(peer->context) {
+                freerdp_peer_context_free(peer);
             }
 
-            if(! WTSVirtualChannelManagerCheckFileDescriptor(context->vcm)) {
-                Application::error("{}: {} failed", NS_FuncNameV, "WTSVirtualChannelManagerCheckFileDescriptor");
-                peer->Disconnect(peer);
-                return false;
-            }
-
-            return true;
+            freerdp_peer_free(peer);
         }
-    };
+    }
+
+    bool FreeRdpEvents::isActivated(void) const {
+        return context ? context->activated : false;
+    }
+
+    void FreeRdpEvents::peerDisconnect() {
+        if(peer) {
+            peer->Disconnect(peer);
+        }
+    }
+
+    bool FreeRdpEvents::poolEvents(void) {
+        if(! peer->CheckFileDescriptor(peer)) {
+            Application::error("{}: {} failed", NS_FuncNameV, "Peer::CheckFileDescriptor");
+            return false;
+        }
+
+        if(! WTSVirtualChannelManagerCheckFileDescriptor(context->vcm)) {
+            Application::error("{}: {} failed", NS_FuncNameV, "WTSVirtualChannelManagerCheckFileDescriptor");
+            peer->Disconnect(peer);
+            return false;
+        }
+
+        return true;
+    }
 
     ConnectorRdp::ConnectorRdp(const std::filesystem::path & confile, int fd, bool debug)
         : DBusProxy(ConnectorType::RDP, confile, debug)
@@ -424,17 +425,13 @@ namespace LTSM::Connector {
         }
     }
 
-    ConnectorRdp::~ConnectorRdp() {
-        stop();
-    }
-
     asio::awaitable<void> ConnectorRdp::xcbEventsLoopAwait(void) {
         auto ex = co_await asio::this_coro::executor;
         asio::posix::stream_descriptor sd{ex, RootDisplay::getFd()};
 
         try {
             for(;;) {
-                if(!xcbAllow_) {
+                if(! xcbAllow_) {
                     asio::steady_timer tm_delay{ex, 50ms};
                     co_await tm_delay.async_wait(asio::use_awaitable);
                     continue;
@@ -455,10 +452,11 @@ namespace LTSM::Connector {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
             }
-            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+
+            stop();
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+            stop();
         }
 
         sd.release();
@@ -487,7 +485,7 @@ namespace LTSM::Connector {
         }
 
         rdpEvents_->peerDisconnect();
-        asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        stop();
     }
 
     asio::awaitable<void> ConnectorRdp::encEventsLoopAwait(void) {
@@ -504,7 +502,7 @@ namespace LTSM::Connector {
                     if(x11NoDamage_) {
                         rdpSendUpdateRegion(RootDisplay::region());
                     } else {
-                        for(const auto& rt: RootDisplay::fetchDamageRegions()) {
+                        for(const auto& rt : RootDisplay::fetchDamageRegions()) {
                             rdpSendUpdateRegion(XCB::Rectangle(rt).align(4));
                         }
                     }
@@ -514,10 +512,11 @@ namespace LTSM::Connector {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
             }
-            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+
+            stop();
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+            stop();
         }
     }
 
@@ -528,41 +527,53 @@ namespace LTSM::Connector {
         renderPrimitivesToFB(frameBuffer);
 
         Application::debug(DebugType::App, "{}: size: {}, reply length: {}, bpp: {}, red: {:#010x}, green: {:#010x}, blue: {:#010x}",
-                       NS_FuncNameV, reg.toSize(), reply->size(), reply->bitsPerPixel(), reply->rmask, reply->gmask, reply->bmask);
-/*
-#if defined(FREERDP3_API)
-        auto settings = rdpEvents_->peer->context->settings;
-#else
-        auto settings = rdpEvents_->peer->settings;
-#endif
-*/
+                           NS_FuncNameV, reg.toSize(), reply->size(), reply->bitsPerPixel(), reply->rmask, reply->gmask, reply->bmask);
+        /*
+        #if defined(FREERDP3_API)
+                auto settings = rdpEvents_->peer->context->settings;
+        #else
+                auto settings = rdpEvents_->peer->settings;
+        #endif
+        */
         // rdpUpdateRegionEvent
         bool is_planar = 24 == reply->bitsPerPixel() ||
-                        32 == reply->bitsPerPixel();
+                         32 == reply->bitsPerPixel();
 
         auto bitmaps = is_planar ? rdpEncodePlanar(reg, reply) :
-                            rdpEncodeInterleaved(reg, reply);
+                       rdpEncodeInterleaved(reg, reply);
 
-        asio::post(rdp_strand_, [this, maps=std::move(bitmaps)]() {
+        asio::post(rdp_strand_, [this, maps = std::move(bitmaps)]() {
             rdpUpdateBitmaps(maps);
         });
     }
 
     void ConnectorRdp::stop(void) noexcept {
-        std::call_once(stopFlag_, [this]() {
-            try {
-                xcbAllow_ = false;
-                if(0 < displayNum()) {
-                    busConnectorTerminated(displayNum(), getpid());
-                }
-                enc_events_cancel_.emit(asio::cancellation_type::terminal);
-                rdp_events_cancel_.emit(asio::cancellation_type::terminal);
-                xcb_events_cancel_.emit(asio::cancellation_type::terminal);
-                tm_not_activated_.cancel();
-                DBusProxy::asioStop();
-            } catch(const std::exception &) {
-            }
+        if(stop_flag_.test_and_set()) {
+            return;
+        }
+
+        asio::post(ioc(), [this]() {
+            stopContext();
         });
+    }
+
+    void ConnectorRdp::stopContext(void) {
+        try {
+            Application::info("{}: connector stopping, display: {}", NS_FuncNameV, displayNum());
+            xcbAllow_ = false;
+
+            if(0 < displayNum()) {
+                busConnectorTerminated(displayNum(), getpid());
+            }
+
+            enc_events_cancel_.emit(asio::cancellation_type::terminal);
+            rdp_events_cancel_.emit(asio::cancellation_type::terminal);
+            xcb_events_cancel_.emit(asio::cancellation_type::terminal);
+            tm_not_activated_.cancel();
+            DBusProxy::asioStop();
+        } catch(const std::exception & err) {
+            Application::warning("{}: exception: {}", NS_FuncNameV, err.what());
+        }
     }
 
     int ConnectorRdp::start(void) {
@@ -586,13 +597,13 @@ namespace LTSM::Connector {
         tm_not_activated_.async_wait(std::bind(&ConnectorRdp::notActivatedCb, this, std::placeholders::_1));
 
         asio::co_spawn(rdp_strand_, rdpEventsLoopAwait(),
-            asio::bind_cancellation_slot(rdp_events_cancel_.slot(), asio::detached));
+                       asio::bind_cancellation_slot(rdp_events_cancel_.slot(), asio::detached));
 
         asio::co_spawn(xcb_strand_, xcbEventsLoopAwait(),
-            asio::bind_cancellation_slot(xcb_events_cancel_.slot(), asio::detached));
+                       asio::bind_cancellation_slot(xcb_events_cancel_.slot(), asio::detached));
 
         asio::co_spawn(xcb_strand_, encEventsLoopAwait(),
-            asio::bind_cancellation_slot(enc_events_cancel_.slot(), asio::detached));
+                       asio::bind_cancellation_slot(enc_events_cancel_.slot(), asio::detached));
 
         BoostContext::run();
 
@@ -611,9 +622,9 @@ namespace LTSM::Connector {
         }
     }
 
-    uint32_t ConnectorRdp::frameRateOption(void) const {
-        constexpr uint32_t minFps = 5;
-        constexpr uint32_t maxFps = 20;
+    uint16_t ConnectorRdp::frameRateOption(void) const {
+        constexpr uint16_t minFps = 5;
+        constexpr uint16_t maxFps = 20;
         return std::clamp(frameRate_, minFps, maxFps);
     }
 
@@ -650,7 +661,7 @@ namespace LTSM::Connector {
                 // winpr: input
                 auto vkcode = GetVirtualKeyCodeFromVirtualScanCode(code, 4);
                 auto keycode = GetKeycodeFromVirtualKeyCode((flags & KBD_FLAGS_EXTENDED ? vkcode | KBDEXT : vkcode),
-                    type2);
+                               type2);
                 test->screenInputKeycode(keycode, flags & KBD_FLAGS_DOWN);
             }
         }
@@ -705,7 +716,7 @@ namespace LTSM::Connector {
         Application::debug(DebugType::Xcb, "{}: xcb max request: {}", NS_FuncNameV, RootDisplay::getMaxRequest());
         // init server format
         serverPf_ = PixelFormat(RootDisplay::bitsPerPixel(),
-                                   visual->red_mask, visual->green_mask, visual->blue_mask, 0);
+                                visual->red_mask, visual->green_mask, visual->blue_mask, 0);
 
         co_return;
     }
@@ -739,7 +750,7 @@ namespace LTSM::Connector {
         }
 
         xcbAllow_ = true;
-        serverScreenUpdateRequest(XCB::Region{0,0,csz.width,csz.height});
+        serverScreenUpdateRequest(XCB::Region{0, 0, csz.width, csz.height});
 
         auto json = JsonContentString(busGetSessionJson(newDisplay)).toObject();
         setIdleTimeoutSec(json.getInteger("session:idle:timeout", 0));
@@ -763,14 +774,14 @@ namespace LTSM::Connector {
 #endif
 
         asio::co_spawn(rdp_strand_, onLoginSuccessAwait(userName, userUid, XCB::Size(settings->DesktopWidth, settings->DesktopHeight)),
-            // exit callback
-            [this](std::exception_ptr ptr) {
+                       // exit callback
+        [this](std::exception_ptr ptr) {
             if(ptr) {
                 try {
                     std::rethrow_exception(ptr);
-                } catch (const std::exception& err) {
+                } catch(const std::exception& err) {
                     Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-                    asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+                    stop();
                 }
             }
         });
@@ -789,6 +800,7 @@ namespace LTSM::Connector {
 #else
         auto settings = rdpEvents_->peer->settings;
 #endif
+
         if(display == displayNum() &&
            settings && settings->SoundBeepsEnabled) {
             // FIXME beep
@@ -803,21 +815,21 @@ namespace LTSM::Connector {
 
     bool ConnectorRdp::serverCapabilitiesEvent(rdpSettings* settings) {
         Application::info("{}: desktop size: {}, depth: {}",
-                         NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
+                          NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
 
         auto csz = XCB::Size(settings->DesktopWidth, settings->DesktopHeight);
-        auto res = asio::co_spawn(xcb_strand_, [this, csz, depth=settings->ColorDepth]() -> asio::awaitable<bool> {
+        auto res = asio::co_spawn(xcb_strand_, [this, csz, depth = settings->ColorDepth]() -> asio::awaitable<bool> {
             try {
                 co_await createX11SessionAwait(csz, depth);
                 co_return true;
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                    asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+                    stop();
                 }
             } catch(const std::exception& err) {
                 Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-                asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+                stop();
             }
             co_return false;
         }, asio::use_future);
@@ -840,7 +852,7 @@ namespace LTSM::Connector {
 
     bool ConnectorRdp::serverActivateEvent(const rdpSettings* settings) {
         Application::info("{}: desktop size: {}, depth: {}",
-                         NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
+                          NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
 
         if(1) {
             Application::info("{}: settings - {}: {:#010x}", NS_FuncNameV, "RdpVersion", settings->RdpVersion);
@@ -938,7 +950,7 @@ namespace LTSM::Connector {
 
     bool ConnectorRdp::clientCapabilitiesEvent(const rdpSettings* settings) {
         Application::info("{}: desktop size: {}, depth: {}",
-                         NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
+                          NS_FuncNameV, XCB::Size(settings->DesktopWidth, settings->DesktopHeight), settings->ColorDepth);
 
         Application::info("{}: settings - {}: {:#010x}", NS_FuncNameV, "RdpVersion", settings->RdpVersion);
         Application::info("{}: settings - {}: {:#06x}", NS_FuncNameV, "OsMajorType", settings->OsMajorType);
@@ -1020,7 +1032,7 @@ namespace LTSM::Connector {
 
     void ConnectorRdp::serverDisconnectEvent(void) {
         Application::info("{}: event", NS_FuncNameV);
-        asio::post(ioc(), std::bind(&ConnectorRdp::stop, this));
+        stop();
     }
 
     bool ConnectorRdp::serverCloseEvent(void) const {
@@ -1057,12 +1069,14 @@ namespace LTSM::Connector {
 
         if(counts && rects) {
             std::vector<xcb_rectangle_t> rectangles(counts);
+
             for(int it = 0; it < counts; ++it) {
                 rectangles[it].x = rects[it].left;
                 rectangles[it].y = rects[it].top;
                 rectangles[it].width = (rects[it].right - rects[it].left) + 1;
                 rectangles[it].height = (rects[it].bottom - rects[it].top) + 1;
             }
+
             RootDisplay::rootDamageAddRegions(rectangles.data(), rectangles.size());
         } else {
             auto reg = RootDisplay::region();
@@ -1082,6 +1096,7 @@ namespace LTSM::Connector {
         } else {
             xcbAllow_ = false;
         }
+
         return true;
     }
 
@@ -1160,7 +1175,7 @@ namespace LTSM::Connector {
             st.bitmapDataStream = ret.ptrs.back().get();
 
             if(! freerdp_bitmap_compress_planar(context->planar, reply->data() + offset,
-                    pixelFormat, subreg.width, subreg.height, scanLineBytes, st.bitmapDataStream, & st.bitmapLength)) {
+                                                pixelFormat, subreg.width, subreg.height, scanLineBytes, st.bitmapDataStream, & st.bitmapLength)) {
                 Application::error("{}: {} failed", NS_FuncNameV, "interleaved_compress");
                 throw rdp_error(NS_FuncNameS);
             }
@@ -1331,15 +1346,16 @@ namespace LTSM::Connector {
 
             it1 = it2;
         }
+
         update->EndPaint(context);
     }
 
     bool ConnectorRdp::rdpChannelsInit(void) {
-/*
-        if(rdpEvents_->context->clipboard &&
-           WTSVirtualChannelManagerIsChannelJoined(rdpEvents_->context->vcm, CLIPRDR_SVC_CHANNEL_NAME)) {
-        }
-*/
+        /*
+                if(rdpEvents_->context->clipboard &&
+                   WTSVirtualChannelManagerIsChannelJoined(rdpEvents_->context->vcm, CLIPRDR_SVC_CHANNEL_NAME)) {
+                }
+        */
         return true;
     }
 

@@ -87,7 +87,7 @@ namespace LTSM {
             void sendContinuousUpdates(bool enable, const XCB::Region&);
             void sendSetDesktopSize(const XCB::Size &);
             void sendCutText(std::span<const uint8_t>, bool ext);
-            void sendKeyClickEvent(uint32_t keysym, uint16_t scancode);
+            void sendKeyClickEvent(uint32_t keysym, uint16_t scancode, uint8_t mod);
             void sendKeyEvent(uint32_t keysym, bool pressed);
             void sendPointerEvent(uint8_t buttons, uint16_t posx, uint16_t posy);
 

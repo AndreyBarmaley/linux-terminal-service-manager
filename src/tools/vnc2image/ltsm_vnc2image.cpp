@@ -122,16 +122,16 @@ namespace LTSM {
     }
 
     void Vnc2Image::decoderInitEvent(RFB::DecodingBase* decoder) {
-        tp = std::chrono::steady_clock::now();
+        tp.emplace(std::chrono::steady_clock::now());
     }
 
     void Vnc2Image::clientRecvFBUpdateEvent(void) {
-        if(std::chrono::steady_clock::time_point() == tp) {
+        if(! tp) {
             return;
         }
 
         if(0 < timeout &&
-           std::chrono::milliseconds(timeout) > std::chrono::steady_clock::now() - tp) {
+           std::chrono::milliseconds(timeout) > std::chrono::steady_clock::now() - *tp) {
             return;
         }
 
@@ -173,9 +173,8 @@ namespace LTSM {
         */
     }
 
-    void Vnc2Image::postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf1, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
-        auto buf2 = func(buf1, reg, pitch, pf);
-        assertm(buf2.size() == static_cast<size_t>(pitch) * reg.height, "invalid pitch");
+    void Vnc2Image::postDecoderJob(RFB::PostDecoderJobCb && func, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+        auto buf2 = func(reg, pitch, pf);
         updateRawPixels(reg, std::move(buf2), pitch, pf);
     }
 

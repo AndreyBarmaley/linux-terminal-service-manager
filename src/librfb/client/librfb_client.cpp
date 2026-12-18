@@ -807,15 +807,14 @@ namespace LTSM {
         asyncSendBuf(std::move(sb.rawbuf()));
     }
 
-    void RFB::ClientDecoder::sendKeyClickEvent(uint32_t keysym, uint16_t scancode) {
+    void RFB::ClientDecoder::sendKeyClickEvent(uint32_t keysym, uint16_t scancode, uint8_t mod) {
         // support: ENCODING_LTSM_KEYB
-        Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, scancode: {:#010x}", NS_FuncNameV, keysym, scancode);
+        Application::debug(DebugType::Rfb, "{}: keysym: {:#010x}, scancode: {:#06x}, mod: {:#04x}", NS_FuncNameV, keysym, scancode, mod);
 
         StreamBuf sb(8);
 
         sb.writeInt8(RFB::CLIENT_EVENT_KEY).
-            // padding
-            writeInt8(0).
+            writeInt8(mod).
             writeIntBE16(scancode).
             writeIntBE32(keysym);
 
@@ -924,7 +923,6 @@ namespace LTSM {
     }
 
     asio::awaitable<void> RFB::ClientDecoder::recvFBUpdateEventAwait(void) {
-        auto start = std::chrono::steady_clock::now();
         // format -
         // u8: padding
         // u16: num rects
@@ -936,13 +934,6 @@ namespace LTSM {
 
         for(int it = 0; it < numRects; ++it) {
             co_await recvFBUpdateRegionAwait();
-        }
-
-        waitDecoderJobs();
-
-        if(Application::isDebugLevel(DebugLevel::Trace)) {
-            auto dt = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
-            Application::debug(DebugType::Rfb, "{}: update time: {}us", NS_FuncNameV, dt.count());
         }
 
         clientRecvFBUpdateEvent();

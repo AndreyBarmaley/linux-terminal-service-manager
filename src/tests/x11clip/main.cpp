@@ -13,6 +13,25 @@
 using namespace LTSM;
 using namespace std::chrono_literals;
 
+// Timeout
+template<typename TimeType = std::chrono::milliseconds>
+struct ToolsTimePoint {
+    std::chrono::steady_clock::time_point tp;
+    TimeType dt;
+
+    explicit ToolsTimePoint(TimeType val) : tp(std::chrono::steady_clock::now()), dt(val) {
+    }
+
+    bool check(void) {
+        auto now = std::chrono::steady_clock::now();
+        if(dt < now - tp) {
+            tp = now;
+            return true;
+        }
+        return false;
+    }
+};
+
 class X11Clip : public Application, public XCB::RootDisplay {
   public:
     X11Clip(int display) : Application("x11clip"), XCB::RootDisplay(display) {
@@ -71,7 +90,7 @@ class X11ClipCopy : public X11Clip, public XCB::SelectionRecipient {
     }
 
     int start(void) override {
-        Tools::TimePoint getsel(std::chrono::seconds(3));
+        ToolsTimePoint getsel(std::chrono::seconds(3));
 
         copy->convertSelection(targets, *this);
 
@@ -149,7 +168,7 @@ class X11ClipPaste : public X11Clip, public XCB::SelectionSource {
     }
 
     int start(void) override {
-        Tools::TimePoint getsel(std::chrono::seconds(3));
+        ToolsTimePoint getsel(std::chrono::seconds(3));
 
         auto thr = std::thread([this]() {
             while(! this->hasError()) {

@@ -24,7 +24,6 @@
 #ifndef _LTSM_CONNECTOR_RDP_
 #define _LTSM_CONNECTOR_RDP_
 
-#include <mutex>
 #include <atomic>
 #include <exception>
 
@@ -34,10 +33,23 @@
 #include "freerdp/listener.h"
 
 namespace LTSM::Connector {
-    struct FreeRdpEvents;
+    class ConnectorRdp;
+    struct ServerContext;
 
     struct rdp_error : public std::runtime_error {
         explicit rdp_error(std::string_view what) : std::runtime_error(view2string(what)) {}
+    };
+
+    struct FreeRdpEvents {
+        freerdp_peer* peer = nullptr;
+        ServerContext* context = nullptr;
+
+        FreeRdpEvents(int clientFd, const std::string & remoteaddr, const JsonObject & config, ConnectorRdp* connector);
+        ~FreeRdpEvents();
+
+        bool isActivated(void) const;
+        void peerDisconnect(void);
+        bool poolEvents(void);
     };
 
     struct FreeDeleter {
@@ -61,10 +73,10 @@ namespace LTSM::Connector {
     class ConnectorRdp : public DBusProxy, public XCB::RootDisplay, protected KeyMap {
         std::unique_ptr<FreeRdpEvents> rdpEvents_;
         PixelFormat serverPf_;
-        std::once_flag stopFlag_;
+        std::atomic_flag stop_flag_{false};
 
         int socket_fd_{-1};
-        uint32_t frameRate_{16};
+        uint16_t frameRate_{16};
 
         bool xcbAllow_{false};
         bool x11NoDamage_{false};
@@ -106,6 +118,8 @@ namespace LTSM::Connector {
         bool rdpChannelsInit(void);
         void rdpChannelsFree(void);
         void setAutoLogin(const std::string &, const std::string &);
+        void stopContext(void);
+        void stop(void) noexcept;
 
         boost::asio::awaitable<void> createX11SessionAwait(const XCB::Size&, uint8_t depth);
         boost::asio::awaitable<void> onLoginSuccessAwait(std::string userName, uint32_t userUid, XCB::Size);
@@ -115,12 +129,11 @@ namespace LTSM::Connector {
 
       public:
         ConnectorRdp(const std::filesystem::path & confile, int fd, bool debug);
-        ~ConnectorRdp();
+        ~ConnectorRdp() = default;
 
-        void stop(void) noexcept;
         int start(void) final;
 
-        uint32_t frameRateOption(void) const;
+        uint16_t frameRateOption(void) const;
 
         bool serverCapabilitiesEvent(rdpSettings*);
         bool clientCapabilitiesEvent(const rdpSettings*);

@@ -25,7 +25,6 @@
 #define _LTSM_AUDIO_SESSION_
 
 #include <span>
-#include <mutex>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -132,7 +131,7 @@ namespace LTSM {
         boost::asio::cancellation_signal connect_cancel_;
 
         AudioClients clients_;
-        std::once_flag stop_flag_;
+        std::atomic_flag stop_flag_{false};
 
       protected:
         boost::asio::awaitable<void> signalsHandler(void);

@@ -39,6 +39,7 @@
 #include "ltsm_tools.h"
 #include "ltsm_global.h"
 #include "librfb_client.h"
+#include "ltsm_sdl_keysyms.h"
 #include "ltsm_client.h"
 
 using namespace std::chrono_literals;
@@ -254,6 +255,7 @@ namespace LTSM {
         , RFB::WinClient(get_executor())
 #endif
         , signals_{get_executor()}
+        , decoder_strand_{get_executor()}
         , sdl_guard_{sdl_ctx_.get_executor()}
         , sdl_strand_{sdl_ctx_.get_executor()} {
 
@@ -720,7 +722,7 @@ namespace LTSM {
             for(;;) {
                 int signal = co_await signals_.async_wait(asio::use_awaitable);
                 if(signal == SIGTERM || signal == SIGINT) {
-                    asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                    stop();
                     co_return;
                 }
             }
@@ -737,60 +739,66 @@ namespace LTSM {
 
         try {
             for(;;) {
-                bool events = sdlEventProcessing();
-
-                if(events) {
-                    std::this_thread::yield();
-                    continue;
+                if(! sdlEventProcessing()) {
+                    timer.expires_after(1ms);
+                    co_await timer.async_wait(asio::use_awaitable);
                 }
-
-                timer.expires_after(10ms);
-                co_await timer.async_wait(asio::use_awaitable);
             }
         } catch(const system::system_error& err) {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
             }
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            asio::post(ioc(), std::bind(&ClientApp::stop, this));
+            stop();
         }
     }
 
     void ClientApp::stop(void) {
-        this->rfbMessagesShutdown();
+        if(stop_flag_.test_and_set()) {
+            return;
+        }
+        asio::post(get_executor(), [this](){ stopContext(); });
+    }
 
-        recv_cancel_.emit(asio::cancellation_type::terminal);
-        send_cancel_.emit(asio::cancellation_type::terminal);
-        sdl_cancel_.emit(asio::cancellation_type::terminal);
+    void ClientApp::stopContext(void) {
+        try {
+            this->rfbMessagesShutdown();
+
+            recv_cancel_.emit(asio::cancellation_type::terminal);
+            send_cancel_.emit(asio::cancellation_type::terminal);
+            sdl_cancel_.emit(asio::cancellation_type::terminal);
 #ifdef __UNIX__
-        x11_cancel_.emit(asio::cancellation_type::terminal);
+            x11_cancel_.emit(asio::cancellation_type::terminal);
 #endif
-        signals_.cancel();
-        sdl_guard_.reset();
-        ioc().stop();
+            signals_.cancel();
+            sdl_guard_.reset();
 
-        Application::debug(DebugType::App, "{}: client stopped", NS_FuncNameV);
+            Application::debug(DebugType::App, "{}: client stopped", NS_FuncNameV);
+        } catch(const std::exception & err) {
+            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+        }
     }
 
 #ifdef __UNIX__
     asio::awaitable<void> ClientApp::x11EventsLoop(void) {
         auto ex = co_await asio::this_coro::executor;
         asio::posix::stream_descriptor sd{ex, XCB::RootDisplay::getFd()};
+        auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB));
 
         try {
             for(;;) {
                 if(auto err = XCB::RootDisplay::hasError()) {
                     Application::error("{}: xcb error, code: {}", NS_FuncNameV, err);
-                    asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                    stop();
                     throw system::system_error(asio::error::operation_aborted);
                 }
 
                 co_await sd.async_wait(asio::posix::stream_descriptor::wait_read, asio::use_awaitable);
 
                 while(auto ev = XCB::RootDisplay::pollEvent()) {
-                    if(auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB))) {
+                    if(extXkb) {
                         uint16_t opcode = 0;
                         if(extXkb->isEventError(ev, & opcode)) {
                             Application::warning("{}: {} error: {:#06x}", NS_FuncNameV, "xkb", opcode);
@@ -801,11 +809,11 @@ namespace LTSM {
         } catch(const system::system_error& err) {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
             }
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            asio::post(ioc(), std::bind(&ClientApp::stop, this));
+            stop();
         }
 
         sd.release();
@@ -821,7 +829,7 @@ namespace LTSM {
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}, host: {}, port: {}", "rfbHostConnectAwait", ec.message(), ec.value(), host_, port_);
-                    asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                    stop();
                 }
                 co_return;
             }
@@ -832,12 +840,12 @@ namespace LTSM {
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}", "rfbHandshakeAwait", ec.message(), ec.value());
-                    asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                    stop();
                 }
                 co_return;
             } catch(const std::exception& err) {
                 Application::error("{}: exception: {}", "start", err.what());
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
                 co_return;
             }
 
@@ -845,7 +853,7 @@ namespace LTSM {
                 co_return;
             }
 
-            asio::co_spawn(ioc(), signalsHandler(), asio::detached);
+            asio::co_spawn(get_executor(), signalsHandler(), asio::detached);
 
             // after rfbHandshake: start async send queue
             asio::co_spawn(rfb_strand(), rfbSendMessagesAwait(),
@@ -857,11 +865,11 @@ namespace LTSM {
             } catch(const system::system_error& err) {
                 if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                     Application::error("{}: system error: {}, code: {}", "start", ec.message(), ec.value());
-                    asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                    stop();
                 }
             } catch(const std::exception& err) {
                 Application::error("{}: exception: {}", "start", err.what());
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
                 co_return;
             }
         }, asio::bind_cancellation_slot(recv_cancel_.slot(), asio::detached));
@@ -878,14 +886,10 @@ namespace LTSM {
 
         Application::info("{}: client starting, use thread: {}", NS_FuncNameV, concurency());
 
-        for(auto it = 0; it < concurency(); ++it) {
-            asio::post(thread_pool_, [this](){ ioc().run(); });
-        }
-
         sdl_ctx_.run();
         SDL_Quit();
 
-        thread_pool_.join();
+        thread_pool_join();
         return EXIT_SUCCESS;
     }
 
@@ -1011,6 +1015,7 @@ namespace LTSM {
 
             case SDL_WINDOWEVENT_FOCUS_LOST:
                 focusLost = true;
+                sendKeyClickEvent(0, SDL_SCANCODE_UNKNOWN, 0);
                 break;
 
             case SDL_WINDOWEVENT_SIZE_CHANGED:
@@ -1039,15 +1044,15 @@ namespace LTSM {
 
             // ctrl + F10 -> fast close
             if(ke.keysym.sym == SDLK_F10 &&
-               (KMOD_CTRL & SDL_GetModState())) {
+               (KMOD_CTRL & ke.keysym.mod)) {
                 Application::warning("{}: hotkey received ({}), {}", NS_FuncNameV, "ctrl + F10", "close application");
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
                 return;
             }
 
             // ctrl + F11 -> fullscreen toggle
             if(ke.keysym.sym == SDLK_F11 &&
-               (KMOD_CTRL & SDL_GetModState())) {
+               (KMOD_CTRL & ke.keysym.mod)) {
                 Application::warning("{}: hotkey received ({}), {}", NS_FuncNameV, "ctrl + F11", "fullscreen toggle");
 
                 if(windowFullScreen()) {
@@ -1062,9 +1067,8 @@ namespace LTSM {
             }
         }
 
-        if(ke.keysym.sym == 0x40000000 && ! capslockEnable) {
-            auto mod = SDL_GetModState();
-            SDL_SetModState(static_cast<SDL_Keymod>(mod & ~KMOD_CAPS));
+        if(ke.keysym.sym == SDLK_SCANCODE_MASK && ! capslockEnable) {
+            SDL_SetModState(static_cast<SDL_Keymod>(ke.keysym.mod & ~KMOD_CAPS));
             Application::debug(DebugType::App, "{}: CAPS reset", NS_FuncNameV);
             return;
         }
@@ -1073,10 +1077,19 @@ namespace LTSM {
         const bool pressed = ke.state == SDL_PRESSED;
         const bool ltsmKeybSupport = true; // ENCODING_LTSM_KEYB
 
-        if(!ltsmKeybSupport) {
+        if(! ltsmKeybSupport) {
             sendKeyEvent(ke.keysym.sym, pressed);
-        } else if(pressed) {
-            sendKeyClickEvent(ke.keysym.sym, ke.keysym.scancode);
+            return;
+        }
+
+        if(pressed || SDL::isModScancode(ke.keysym.scancode)) {
+            const auto scancode = static_cast<uint16_t>(ke.keysym.scancode & 0x7FFF) |
+                                    (pressed ? 0x8000 : 0x0000);
+
+            Application::debug(DebugType::App, "{}: keysym: {:08x}, scancode: {:08x}, mod: {:04x}",
+                NS_FuncNameV, ke.keysym.sym, static_cast<int>(ke.keysym.scancode), ke.keysym.mod);
+
+            sendKeyClickEvent(ke.keysym.sym, scancode, SDL::packMod(ke.keysym.mod));
         }
     }
 
@@ -1164,7 +1177,7 @@ namespace LTSM {
 
             case SDL_QUIT:
                 Application::debug(DebugType::App, "{}: {}", NS_FuncNameV, "SDL_QUIT");
-                asio::post(ioc(), std::bind(&ClientApp::stop, this));
+                stop();
                 break;
 
             default:
@@ -1287,7 +1300,7 @@ namespace LTSM {
                 &gmask, &bmask, &amask)) {
             Application::error("{}: {} failed, error: {}", NS_FuncNameV,
                                "SDL_PixelFormatEnumToMasks", SDL_GetError());
-            asio::post(ioc(), std::bind(&ClientApp::stop, this));
+            stop();
             co_return false;
         }
 
@@ -1364,24 +1377,21 @@ namespace LTSM {
         }
     }
 
-    void ClientApp::postDecoderJob(RFB::PostDecoderJobCb && func, std::vector<uint8_t> && buf, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
+    void ClientApp::postDecoderJob(RFB::PostDecoderJobCb && func, const XCB::Region & reg, uint32_t pitch, const PixelFormat & pf) {
         // decoder job
-        boost::asio::post(ioc(), [this, job=std::move(func), buf1=std::move(buf), pitch, reg, pf]() {
-            decoder_jobs_.fetch_add(1);
-            updateRawPixels(reg, job(buf1, reg, pitch, pf), pitch, pf);
-            decoder_jobs_.fetch_sub(1);
+        boost::asio::post(decoder_strand_, [this, decode=std::move(func), pitch, reg, pf=std::cref(pf)]() {
+            auto buf = decode(reg, pitch, pf);
+            boost::asio::post(sdl_strand_, [this, buf=std::move(buf), pitch, reg, pf=std::cref(pf)]() mutable {
+                updateRawPixels(reg, std::move(buf), pitch, pf);
+            });
         });
     }
 
-    void ClientApp::waitDecoderJobs(void) const {
-        while(decoder_jobs_.load()) {
-            std::this_thread::yield();
-        }
-    }
-
     void ClientApp::clientRecvFBUpdateEvent(void) {
-        asio::dispatch(sdl_strand_, [this](){
-            window_->renderPresent();
+        boost::asio::post(decoder_strand_, [this]() {
+            asio::post(sdl_strand_, [this](){
+                window_->renderPresent();
+            });
         });
     }
 
@@ -1513,15 +1523,13 @@ namespace LTSM {
 
     void ClientApp::clientRecvLtsmHandshakeEvent(int flags) {
 #ifdef __UNIX__
-        asio::post(xcb_strand(), [this]() {
-            if(auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB))) {
-                // switch to rfb_strand
-                asio::post(rfb_strand(), [this, names=extXkb->getNames(), group=extXkb->getLayoutGroup()]() {
-                    sendSystemClientVariables(this->clientOptions(), this->clientEnvironments(), names,
+        if(auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB))) {
+            // switch to rfb_strand
+            asio::post(rfb_strand(), [this, names=extXkb->getNames(), group=extXkb->getLayoutGroup()]() {
+                sendSystemClientVariables(this->clientOptions(), this->clientEnvironments(), names,
                                   (0 <= group && group < names.size() ? names[group] : ""));
-                });
-            }
-        });
+            });
+        }
 #else
         asio::post(rfb_strand(), [this]() {
             sendSystemClientVariables(this->clientOptions(), this->clientEnvironments(), {}, "");

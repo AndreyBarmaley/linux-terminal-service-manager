@@ -41,7 +41,7 @@
 
 namespace LTSM {
     namespace RFB {
-        using PostDecoderJobCb = std::function<std::vector<uint8_t>(const std::vector<uint8_t> &, const XCB::Region &, uint32_t pitch, const PixelFormat &)>;
+        using PostDecoderJobCb = std::function<std::vector<uint8_t>(const XCB::Region &, uint32_t pitch, const PixelFormat &)>;
 
         /// DecoderStream
         class DecoderStream {
@@ -88,8 +88,7 @@ namespace LTSM {
             virtual void updateRawPixels(const XCB::Region &, std::vector<uint8_t>&& buf, uint32_t pitch, const PixelFormat &) const = 0;
 
             virtual XCB::Size clientSize(void) const = 0;
-            virtual void postDecoderJob(PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) = 0;
-            virtual void waitDecoderJobs(void) const {}
+            virtual void postDecoderJob(PostDecoderJobCb &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) = 0;
 
             virtual int clientPrefferedVideoEncoding(void) const {
                 return 0;
@@ -201,6 +200,7 @@ namespace LTSM {
             // TJPF: RGBX, BGRX, XRGB, XBGR
             // from lowest to highest memory address
             const int pixfmt = TJPF_BGRX;
+            const PixelFormat jpgFormat = platformBigEndian() ? XRGB32 : BGRX32;
 
           protected:
             std::vector<uint8_t> decodeJPG(const std::vector<uint8_t> &, const XCB::Region &, uint32_t pitch, const PixelFormat &) const;

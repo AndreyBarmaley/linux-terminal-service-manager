@@ -27,8 +27,10 @@
 #include <chrono>
 
 #include "ltsm_application.h"
-#include "ltsm_sdl_wrapper.h"
 #include "librfb_x11server.h"
+
+#include "ltsm_sdl_keysyms.h"
+#include "ltsm_xcb_keysyms.h"
 
 #ifdef LTSM_ENCODING_FFMPEG
 #include "librfb_ffmpeg.h"
@@ -68,6 +70,8 @@ namespace LTSM {
             XCB::RootDisplay::extensionDisable(XCB::Module::SELECTION_COPY);
             XCB::RootDisplay::extensionDisable(XCB::Module::SELECTION_PASTE);
         }
+
+        mod_keysyms_ = std::make_unique<ModuleKeySyms>(RootDisplay::xcb_ptr());
     }
 
     void RFB::X11Server::xcbRandrScreenSetSizeEvent(const XCB::Size & wsz) {
@@ -189,7 +193,13 @@ namespace LTSM {
                 }
 
                 if(serverDesktopScreenDamaged()) {
-                    sendDamageFb();
+                    const bool skip_fast = (damage_tp_ &&
+                        (std::chrono::steady_clock::now() - *damage_tp_) < 40ms);
+
+                    if(! skip_fast) {
+                        sendDamageFb();
+                        damage_tp_.emplace(std::chrono::steady_clock::now());
+                    }
                 }
 
                 sd.release();
@@ -248,21 +258,23 @@ namespace LTSM {
     asio::awaitable<void> RFB::X11Server::minFpsHandler(void) {
         co_await asio::post(xcb_strand(), asio::use_awaitable);
 
-        const auto fpsMin = frameRateOption();
-        const auto delay = std::chrono::microseconds(1000000 / (fpsMin ? fpsMin : 10));
+        auto minFpsDelay = [this]() {
+            const auto fpsMin = frameRateOption();
+            return std::chrono::microseconds(1000000 / (fpsMin ? fpsMin : 10));
+        };
 
         auto ex = co_await asio::this_coro::executor;
         boost::asio::steady_timer timer_delay{ex};
 
         try {
             for(;;) {
-                timer_delay.expires_after(delay);
+                timer_delay.expires_after(minFpsDelay());
                 co_await timer_delay.async_wait(asio::use_awaitable);
 
                 if(serverXcbAllowMessages()) {
                     sendUpdateFb();
                 } else {
-                    timer_delay.expires_after(delay);
+                    timer_delay.expires_after(minFpsDelay());
                     co_await timer_delay.async_wait(asio::use_awaitable);
                 }
             }
@@ -278,7 +290,8 @@ namespace LTSM {
     }
 
     void RFB::X11Server::sendDamageFb(void) {
-        if(clientDesktopResizeNegotiation() || serverDesktopResizeProcessed()) {
+        if(clientDesktopResizeNegotiation() ||
+            serverDesktopResizeProcessed() || serverDisplayNoDamage()) {
             return;
         }
 
@@ -455,44 +468,79 @@ namespace LTSM {
         }
     }
 
-    void RFB::X11Server::serverRecvKeyEvent(bool pressed, uint32_t keycode, uint16_t scancode) {
+    void RFB::X11Server::serverRecvKeyEvent(bool pressed, uint32_t keysym) {
         if(! serverXcbAllowMessages()) {
             return;
         }
 
-        auto keysym = keycode;
-
-        if(clientLtsmKeyboard()) {
-            auto x11sym = SDL::Window::convertScanCodeToKeySym(static_cast<SDL_Scancode>(scancode));
-
-            if(x11sym) {
-                keysym = static_cast<uint32_t>(x11sym);
-            }
-
-            if(auto xkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtension(XCB::Module::XKB))) {
-                int group = xkb->getLayoutGroup();
-                auto keycodeGroup = keysymToKeycodeGroup(x11sym);
-
-                if(group != keycodeGroup.second) {
-                    keysym = keycodeGroupToKeysym(keycodeGroup.first, group);
-                }
-            }
-        }
-
         if(auto test = static_cast<const XCB::ModuleTest*>(XCB::RootDisplay::getExtensionConst(XCB::Module::TEST))) {
-            auto keycode = rfbUserKeycode(keysym);
+            uint32_t keycode = rfbUserKeycode(keysym);
 
             if(! keycode) {
-                keycode = XCB::RootDisplay::keysymToKeycodeAuto(keysym);
+                keycode = mod_keysyms_->getKeycode(keysym);
             }
 
-            if(keycode) {
-                if(clientLtsmKeyboard()) {
-                    test->screenInputKeycodeClick(keycode);
-                } else {
-                    test->screenInputKeycode(keycode, pressed);
+            test->screenInputKeycode(keycode, pressed);
+        }
+    }
+
+    void RFB::X11Server::serverRecvKeyClickEvent(uint32_t keysym, uint16_t packed, uint8_t mod) {
+        if(! serverXcbAllowMessages()) {
+            return;
+        }
+
+        auto test = static_cast<const XCB::ModuleTest*>(XCB::RootDisplay::getExtensionConst(XCB::Module::TEST));
+        if(! test) {
+            return;
+        }
+
+        const bool pressed = (packed & 0x8000);
+        const auto scancode = static_cast<SDL_Scancode>(packed & 0x7FFF);
+
+        auto keysymToKeycode = [this](uint32_t keysym, SDL_Scancode scancode) {
+            uint32_t keycode = rfbUserKeycode(keysym);
+            if(! keycode) {
+                if(scancode) {
+                    keysym = SDL::scancodeToX11Keysym(scancode);
+                }
+                keycode = mod_keysyms_->getKeycode(keysym);
+            }
+            return keycode;
+        };
+
+        auto syncModifiers = [this, test](uint8_t mod) {
+            for(int it = 0; it < 8; ++it) {
+                const uint16_t needModPressed = SDL::unpackMod(mod & it);
+                const uint16_t currentModPressed = (pressedModKeys_ & it);
+                if(needModPressed && !currentModPressed) {
+                    test->screenInputKeycode(SDL::scancodeToX11Keysym(SDL::scancodeMod(needModPressed)), true);
+                } else if(!needModPressed && currentModPressed) {
+                    test->screenInputKeycode(SDL::scancodeToX11Keysym(SDL::scancodeMod(currentModPressed)), false);
                 }
             }
+        };
+
+        if(scancode == SDL_SCANCODE_UNKNOWN && mod == 0) {
+            // FIXME client lost focus
+            syncModifiers(0);
+            pressedModKeys_ = 0;
+            return;
+        }
+
+        if(SDL::isModScancode(scancode)) {
+            test->screenInputKeycode(keysymToKeycode(keysym, scancode), pressed);
+            pressedModKeys_ = SDL::unpackMod(mod);
+            return;
+        }
+
+        syncModifiers(mod);
+
+        if(pressed) {
+            auto keycode = keysymToKeycode(keysym, scancode);
+            Application::debug(DebugType::X11Srv, "{}: keysym: {}, keycode: {}, scancode: {:04x}",
+                    NS_FuncNameV, keysym, keycode, static_cast<int>(scancode));
+
+            test->screenInputKeycodeClick(keycode);
         }
     }
 
@@ -791,7 +839,7 @@ namespace LTSM {
                 const size_t argbSize = reply->width * reply->height;
                 const size_t dataSize = replyCursor.size();
 
-                Application::debug(X11Srv, "{}: data lenth: {}", NS_FuncNameV, dataSize);
+                Application::debug(DebugType::X11Srv, "{}: data lenth: {}", NS_FuncNameV, dataSize);
 
                 if(dataSize == argbSize) {
                     const auto cursorHot = XCB::Point(reply->xhot, reply->yhot);
@@ -862,5 +910,16 @@ namespace LTSM {
 
     void RFB::X11Server::serverRecvSetContinuousUpdatesEvent(bool enable, const XCB::Region & reg) {
         continueUpdateRegion_.store(xcb_rectangle_t{reg.x, reg.y, reg.width, reg.height});
+    }
+
+    void RFB::X11Server::serverEncoderInitEvent(int enc) {
+        switch(enc) {
+            case RFB::ENCODING_LTSM_H264:
+            case RFB::ENCODING_LTSM_MPEG4:
+                setFlag(RFB::ServerFlags::DisplayNoDamage);
+                XCB::RootDisplay::extensionDisable(XCB::Module::DAMAGE);
+            break;
+            default: break;
+        }
     }
 }

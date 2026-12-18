@@ -710,6 +710,12 @@ namespace LTSM {
             xcb_format_t* _format = nullptr;
             xcb_visualtype_t* _visual = nullptr;
 
+            xcb_keycode_t keysymToKeycode(xcb_keysym_t) const;
+            xcb_keycode_t keysymToKeycodeAuto(xcb_keysym_t) const;
+            xcb_keycode_t keysymGroupToKeycode(xcb_keysym_t, int group) const;
+            std::pair<xcb_keycode_t, int> keysymToKeycodeGroup(xcb_keysym_t keysym) const;
+            xcb_keysym_t keycodeGroupToKeysym(xcb_keycode_t, int group, bool shifted = false) const;
+
           protected:
             const ModuleExtension* getExtensionConst(const Module &) const;
 
@@ -761,12 +767,6 @@ namespace LTSM {
 
             PixmapInfoReply copyRootImageRegion(const xcb_rectangle_t &, ShmIdShared = nullptr) const;
             PixmapInfoReply copyRootImageRegion(const Region &, ShmIdShared = nullptr) const;
-
-            xcb_keycode_t keysymToKeycode(xcb_keysym_t) const;
-            xcb_keycode_t keysymToKeycodeAuto(xcb_keysym_t) const;
-            xcb_keycode_t keysymGroupToKeycode(xcb_keysym_t, int group) const;
-            std::pair<xcb_keycode_t, int> keysymToKeycodeGroup(xcb_keysym_t keysym) const;
-            xcb_keysym_t keycodeGroupToKeysym(xcb_keycode_t, int group, bool shifted = false) const;
 
             std::vector<xcb_rectangle_t> fetchDamageRegions(void) const;
             bool rootDamageAddRegion(const Region &);

@@ -53,16 +53,19 @@ namespace LTSM {
     };
 
     class BoostContext {
-        const int concurency_ = 1;
-        boost::asio::io_context ioc_;
+        const size_t concurency_ = 1;
+        boost::asio::thread_pool thread_pool_;
 
       protected:
-        inline boost::asio::io_context & ioc(void) { return ioc_; }
         inline size_t concurency(void) const { return concurency_; }
-        boost::asio::any_io_executor get_executor(void) { return ioc_.get_executor(); }
+        boost::asio::any_io_executor get_executor(void) { return thread_pool_.get_executor(); }
+
+        void thread_pool_join() {
+            thread_pool_.join();
+        }
 
       public:
-        explicit BoostContext(int concurency) : concurency_{concurency}, ioc_{concurency} {}
+        explicit BoostContext(size_t concurency) : concurency_{concurency}, thread_pool_{concurency} {}
         ~BoostContext() = default;
     };
 
@@ -73,10 +76,10 @@ namespace LTSM {
         public RFB::WinClient
 #endif
     {
-        boost::asio::thread_pool thread_pool_{concurency()};
         boost::asio::signal_set signals_;
         boost::asio::cancellation_signal send_cancel_;
         boost::asio::cancellation_signal recv_cancel_;
+        boost::asio::strand<boost::asio::any_io_executor> decoder_strand_;
         boost::asio::io_context sdl_ctx_;
         boost::asio::executor_work_guard<boost::asio::any_io_executor> sdl_guard_;
         boost::asio::strand<boost::asio::any_io_executor> sdl_strand_;
@@ -107,6 +110,7 @@ namespace LTSM {
 
         std::chrono::time_point<std::chrono::steady_clock> appStart;
         std::atomic<uint16_t> decoder_jobs_{0};
+        std::atomic_flag stop_flag_{false};
 
         int xcbDpi = 0;
         int port_ = 5900;
@@ -136,8 +140,7 @@ namespace LTSM {
         void setPixel(const XCB::Point &, uint32_t pixel) const override;
         void fillPixel(const XCB::Region &, uint32_t pixel) const override;
         void updateRawPixels(const XCB::Region &, std::vector<uint8_t>&&, uint32_t pitch, const PixelFormat &) const override;
-        void postDecoderJob(RFB::PostDecoderJobCb &&, std::vector<uint8_t> &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) override;
-        void waitDecoderJobs(void) const override;
+        void postDecoderJob(RFB::PostDecoderJobCb &&, const XCB::Region &, uint32_t pitch, const PixelFormat &) override;
         const PixelFormat & clientFormat(void) const override;
         XCB::Size clientSize(void) const override;
 
@@ -175,6 +178,7 @@ namespace LTSM {
         void sdlUserEvent(const SDL_Event &);
 
         void stop(void);
+        void stopContext(void);
 
       public:
         ClientApp(int threads, int argc, char** const argv);

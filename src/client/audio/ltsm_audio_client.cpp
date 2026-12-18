@@ -253,7 +253,7 @@ void LTSM::Channel::ConnectorClientAudio::audioOpSilent(const StreamBufRef & sb)
             player->playStop();
         }
     } else {
-        silent = std::make_unique<TimePoint>(std::chrono::steady_clock::now());
+        silent.emplace(std::chrono::steady_clock::now());
         std::vector<uint8_t> buf(len, 0);
         player->streamWrite(buf);
     }

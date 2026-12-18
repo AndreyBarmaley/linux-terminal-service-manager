@@ -127,8 +127,6 @@ namespace LTSM {
             const AVCodec* codec = nullptr;
 #endif
 
-            std::chrono::steady_clock::time_point updatePoint;
-
             // ref: https://ffmpeg.org/doxygen/7.0/structAVRational.html
             int fps = FPS;
             // ref: https://ffmpeg.org/doxygen/7.0/structAVFrame.html

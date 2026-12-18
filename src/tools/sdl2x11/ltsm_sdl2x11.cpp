@@ -32,6 +32,7 @@
 #include "ltsm_tools.h"
 #include "ltsm_application.h"
 #include "ltsm_sdl_wrapper.h"
+#include "ltsm_sdl_keysyms.h"
 #include "ltsm_xcb_wrapper.h"
 
 using namespace std::chrono_literals;
@@ -147,8 +148,8 @@ namespace LTSM {
 
             asio::post(x11_strand_, [this, keysym = ev->keysym, pressed = (ev->type == SDL_KEYDOWN)](){
                 if(auto test = static_cast<const XCB::ModuleTest*>(XCB::RootDisplay::getExtension(XCB::Module::TEST))) {
-                    int xksym = SDL::Window::convertScanCodeToKeySym(keysym.scancode);
-                    auto keycode = XCB::RootDisplay::keysymToKeycode(0 != xksym ? xksym : keysym.sym);
+                    int xksym = SDL::scancodeToX11Keysym(keysym.scancode);
+                    auto keycode = XCB::RootDisplay::keysymToKeycode(xksym ? xksym : keysym.sym);
                     test->screenInputKeycode(keycode, pressed);
                 }
             });

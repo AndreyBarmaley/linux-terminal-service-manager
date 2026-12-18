@@ -110,7 +110,7 @@ namespace LTSM::DisplaySession {
         std::unordered_set<int> child_pids_;
 
         std::thread sdbus_job_;
-        std::once_flag stop_flag_;
+        std::atomic_flag stop_flag_{false};
 
       protected:
         boost::asio::awaitable<void> signalsHandler(void);
