@@ -48,9 +48,9 @@ namespace LTSM {
         setFlag(ServerFlags::DesktopScreenDamaged);
     }
 
-    void RFB::X11Server::xcbFixesCursorChangedEvent(uint32_t cursor_serial) {
+    void RFB::X11Server::xcbFixesCursorChangedEvent([[maybe_unused]] uint32_t cursor_serial) {
         if(clientUpdateCursorSupported()) {
-            clientUpdateCursorSerial_.store(cursor_serial);
+            setFlag(ServerFlags::XcbCursorChanged);
         } else {
             Application::warning("{}: CursorUpdate not supported", NS_FuncNameV);
         }
@@ -69,6 +69,14 @@ namespace LTSM {
         } else {
             XCB::RootDisplay::extensionDisable(XCB::Module::SELECTION_COPY);
             XCB::RootDisplay::extensionDisable(XCB::Module::SELECTION_PASTE);
+        }
+
+        if(clientLtsmCursor()) {
+            asio::dispatch(xcb_strand(), [this]() {
+                // update first cursor
+                lastCursorId_ = 0;
+                setFlag(ServerFlags::XcbCursorChanged);
+            });
         }
 
         mod_keysyms_ = std::make_unique<ModuleKeySyms>(RootDisplay::xcb_ptr());
@@ -324,8 +332,9 @@ namespace LTSM {
             return;
         }
 
-        if(uint32_t cursor_serial = clientUpdateCursorSerial_.exchange(0)) {
-            sendUpdateCursor(cursor_serial);
+        if(serverXcbCursorChanged()) {
+            resetFlag(ServerFlags::XcbCursorChanged);
+            sendUpdateCursor();
         }
 
         // ContinueUpdate
@@ -822,15 +831,7 @@ namespace LTSM {
         });
     }
 
-    void RFB::X11Server::sendUpdateCursor(uint32_t cursorId) {
-        if(clientLtsmCursor()) {
-            if(auto it = cursorsCache_.find(cursorId); it != cursorsCache_.end()) {
-                const auto& rt = it->second;
-                sendEncodingLtsmCursor(cursorId, rt.topLeft(), rt.toSize(), {});
-                return;
-            }
-        }
-
+    void RFB::X11Server::sendUpdateCursor(void) {
         if(auto fixes = static_cast<const XCB::ModuleWindowFixes*>(XCB::RootDisplay::getExtensionConst(XCB::Module::WINFIXES))) {
             XCB::CursorImage replyCursor = fixes->getCursorImage();
             const auto & reply = replyCursor.reply();
@@ -839,25 +840,37 @@ namespace LTSM {
                 const size_t argbSize = reply->width * reply->height;
                 const size_t dataSize = replyCursor.size();
 
-                Application::debug(DebugType::X11Srv, "{}: data lenth: {}", NS_FuncNameV, dataSize);
+                Application::debug(DebugType::X11Srv, "{}: data lenth: {}, argb: {}", NS_FuncNameV, dataSize, argbSize);
+                assertm(dataSize == argbSize, "cursor size mismatch");
 
-                if(dataSize == argbSize) {
-                    const auto cursorHot = XCB::Point(reply->xhot, reply->yhot);
-                    const auto cursorSize = XCB::Size(reply->width, reply->height);
-                    // priority LTSM cursors
-                    if(clientLtsmCursor()) {
-                        sendEncodingLtsmCursor(cursorId, cursorHot, cursorSize, std::span{ptr, dataSize * sizeof(uint32_t)});
-                        cursorsCache_.emplace(cursorId, XCB::Region(cursorHot, cursorSize));
+                const auto cursorData = std::span{ptr, dataSize * sizeof(uint32_t)};
+                const auto cursorHash = Tools::crc32b(cursorData);
+
+                if(cursorHash == lastCursorId_) {
+                    return;
+                }
+
+                const auto cursorHot = XCB::Point(reply->xhot, reply->yhot);
+                const auto cursorSize = XCB::Size(reply->width, reply->height);
+
+                // priority LTSM cursors
+                if(clientLtsmCursor()) {
+                    if(auto it = cursorsCache_.find(cursorHash); it != cursorsCache_.end()) {
+                        const auto& rt = it->second;
+                        sendEncodingLtsmCursor(cursorHash, rt.topLeft(), rt.toSize(), {});
                     } else {
-#if (__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__)
-                        auto cursorFB = FrameBuffer(ptr, XCB::Region(cursorSize), BGRA32);
-#else
-                        auto cursorFB = FrameBuffer(ptr, XCB::Region(cursorSize), ARGB32);
-#endif
-                        sendEncodingRichCursor(cursorFB, cursorHot);
+                        sendEncodingLtsmCursor(cursorHash, cursorHot, cursorSize, cursorData);
+                        cursorsCache_.emplace(cursorHash, XCB::Region(cursorHot, cursorSize));
                     }
+                    lastCursorId_ = cursorHash;
                 } else {
-                    Application::warning("{}: size mismatch, data: {}, argb: {}", NS_FuncNameV, dataSize, argbSize);
+#if (__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__)
+                    auto cursorFB = FrameBuffer(ptr, XCB::Region(cursorSize), BGRA32);
+#else
+                    auto cursorFB = FrameBuffer(ptr, XCB::Region(cursorSize), ARGB32);
+#endif
+                    sendEncodingRichCursor(cursorFB, cursorHot);
+                    lastCursorId_ = cursorHash;
                 }
             }
         }

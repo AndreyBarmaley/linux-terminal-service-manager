@@ -55,12 +55,13 @@ namespace LTSM::DisplaySession {
 #else
         namespace fs = boost::filesystem;
 #endif
-        const auto filename = fs::path(cmd).filename();
-        auto log_dir = fs::path{"/tmp"} / ".ltsm" / "log";
-
-        if(auto home = getenv("HOME")) {
-            log_dir = fs::path{home} / ".ltsm" / "log";
+        auto home = getenv("HOME");
+        if(!home) {
+            throw std::runtime_error("HOME not found");
         }
+
+        const auto filename = fs::path(cmd).filename();
+        const auto log_dir = fs::path{home} / ".ltsm" / "log";
 
         if(! fs::is_directory(log_dir)) {
             fs::create_directories(log_dir);

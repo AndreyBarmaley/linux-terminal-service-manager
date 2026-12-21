@@ -674,7 +674,7 @@ namespace LTSM {
             bool setWindowGeometry(xcb_window_t win, const Region &);
             std::list<xcb_window_t> getWindowChilds(xcb_window_t win) const;
 
-            bool deleteProperty(xcb_window_t win, xcb_atom_t prop) const;
+            void deleteProperty(xcb_window_t win, xcb_atom_t prop) const;
             PropertyReply getPropertyInfo(xcb_window_t win, xcb_atom_t prop) const;
             xcb_atom_t getPropertyType(xcb_window_t win, xcb_atom_t prop) const;
 

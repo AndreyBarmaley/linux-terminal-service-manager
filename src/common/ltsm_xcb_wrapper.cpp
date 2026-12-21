@@ -233,14 +233,10 @@ namespace LTSM {
     XCB::FixesRegionIdPtr XCB::ModuleFixes::createRegion(void) const {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t res = xcb_generate_id(ptr.get());
-            auto cookie = xcb_xfixes_create_region_checked(ptr.get(), res, 0, nullptr);
+            xcb_xfixes_create_region(ptr.get(), res, 0, nullptr);
+            xcb_flush(ptr.get());
+
             Application::debug(DebugType::Xcb, "{}: resource id: {:#010x}", NS_FuncNameV, res);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_create_region");
-                return nullptr;
-            }
-
             return std::make_unique<FixesRegionId>(conn, res);
         }
 
@@ -250,14 +246,10 @@ namespace LTSM {
     XCB::FixesRegionIdPtr XCB::ModuleFixes::createRegions(std::span<const xcb_rectangle_t> rects) const {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t res = xcb_generate_id(ptr.get());
-            auto cookie = xcb_xfixes_create_region_checked(ptr.get(), res, rects.size(), rects.data());
+            xcb_xfixes_create_region(ptr.get(), res, rects.size(), rects.data());
+            xcb_flush(ptr.get());
+
             Application::debug(DebugType::Xcb, "{}: rects: {}, resource id: {:#010x}", NS_FuncNameV, rects.size(), res);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_create_region");
-                return nullptr;
-            }
-
             return std::make_unique<FixesRegionId>(conn, res);
         }
 
@@ -268,15 +260,10 @@ namespace LTSM {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t res = xcb_generate_id(ptr.get());
             xcb_xfixes_create_region(ptr.get(), res, 0, nullptr);
+            xcb_xfixes_intersect_region(ptr.get(), reg1, reg2, res);
+            xcb_flush(ptr.get());
 
-            auto cookie = xcb_xfixes_intersect_region_checked(ptr.get(), reg1, reg2, res);
             Application::debug(DebugType::Xcb, "{}: reg1 id: {:#010x}, reg2 id: {:#010x}, resource id: {:#010x}", NS_FuncNameV, reg1, reg2, res);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_intersect_region");
-                return nullptr;
-            }
-
             return std::make_unique<FixesRegionId>(conn, res);
         }
 
@@ -287,15 +274,10 @@ namespace LTSM {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t res = xcb_generate_id(ptr.get());
             xcb_xfixes_create_region(ptr.get(), res, 0, nullptr);
+            xcb_xfixes_union_region(ptr.get(), reg1, reg2, res);
+            xcb_flush(ptr.get());
 
-            auto cookie = xcb_xfixes_union_region_checked(ptr.get(), reg1, reg2, res);
             Application::debug(DebugType::Xcb, "{}: reg1 id: {:#010x}, reg2 id: {:#010x}, resource id: {:#010x}", NS_FuncNameV, reg1, reg2, res);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_union_region");
-                return nullptr;
-            }
-
             return std::make_unique<FixesRegionId>(conn, res);
         }
 
@@ -306,15 +288,10 @@ namespace LTSM {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t res = xcb_generate_id(ptr.get());
             xcb_xfixes_create_region(ptr.get(), res, 0, nullptr);
+            xcb_xfixes_region_extents(ptr.get(), reg, res);
+            xcb_flush(ptr.get());
 
-            auto cookie = xcb_xfixes_region_extents_checked(ptr.get(), reg, res);
             Application::debug(DebugType::Xcb, "{}: reg id: {:#010x}, resource id: {:#010x}", NS_FuncNameV, reg, res);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_xfixes_region_extents");
-                return nullptr;
-            }
-
             return std::make_unique<FixesRegionId>(conn, res);
         }
 
@@ -441,14 +418,8 @@ namespace LTSM {
         : ModuleDamage(ptr), win(draw) {
         type = Module::WINDAMAGE;
         xid = xcb_generate_id(ptr.get());
-
-        auto cookie = xcb_damage_create_checked(ptr.get(), xid, win, level);
-
-        if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-            error(ptr.get(), err.get(), NS_FuncNameV, "xcb_damage_create");
-            throw xcb_error(NS_FuncNameS);
-        }
-
+        xcb_damage_create(ptr.get(), xid, win, level);
+        xcb_flush(ptr.get());
         Application::debug(DebugType::Xcb, "{}: resource id: {:#010x}", NS_FuncNameV, xid);
     }
 
@@ -482,8 +453,9 @@ namespace LTSM {
             xcb_xfixes_region_t regid = xcb_generate_id(ptr.get());
 
             xcb_xfixes_create_region(ptr.get(), regid, counts, rects);
-            xcb_damage_add_checked(ptr.get(), win, regid);
+            xcb_damage_add(ptr.get(), win, regid);
             xcb_xfixes_destroy_region(ptr.get(), regid);
+            xcb_flush(ptr.get());
 
             return true;
         }
@@ -499,9 +471,10 @@ namespace LTSM {
         if(auto ptr = conn.lock()) {
             xcb_xfixes_region_t regid = xcb_generate_id(ptr.get());
 
-            xcb_xfixes_create_region_checked(ptr.get(), regid, 1, & reg);
-            xcb_damage_subtract_checked(ptr.get(), xid, regid, XCB_XFIXES_REGION_NONE);
+            xcb_xfixes_create_region(ptr.get(), regid, 1, & reg);
+            xcb_damage_subtract(ptr.get(), xid, regid, XCB_XFIXES_REGION_NONE);
             xcb_xfixes_destroy_region(ptr.get(), regid);
+            xcb_flush(ptr.get());
 
             Application::debug(DebugType::Xcb, "{}: damage: {:#010x}, window: {:#010x}, region: {}",
                                NS_FuncNameV, xid, win, reg);
@@ -573,12 +546,8 @@ namespace LTSM {
     /// @param detail: keycode or left 1, middle 2, right 3, scrollup 4, scrolldw 5
     bool XCB::ModuleTest::fakeInputRaw(xcb_window_t win, uint8_t type, uint8_t detail, int16_t posx, int16_t posy) const {
         if(auto ptr = conn.lock()) {
-            auto cookie = xcb_test_fake_input_checked(ptr.get(), type, detail, XCB_CURRENT_TIME, win, posx, posy, 0);
-
-            if(auto err = GenericError(xcb_request_check(ptr.get(), cookie))) {
-                error(ptr.get(), err.get(), NS_FuncNameV, "xcb_test_fake_input");
-                return false;
-            }
+            xcb_test_fake_input(ptr.get(), type, detail, XCB_CURRENT_TIME, win, posx, posy, 0);
+            xcb_flush(ptr.get());
 
             if(type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE) {
                 pressed_[static_cast<uint8_t>(detail)] = (type == XCB_KEY_PRESS);
@@ -2280,15 +2249,9 @@ namespace LTSM {
         return res;
     }
 
-    bool XCB::Connector::deleteProperty(xcb_window_t win, xcb_atom_t prop) const {
-        auto cookie = xcb_delete_property_checked(_conn.get(), win, prop);
-
-        if(auto err = checkRequest(cookie)) {
-            extendedError(err.get(), NS_FuncNameV, "xcb_delete_property");
-            return false;
-        }
-
-        return true;
+    void XCB::Connector::deleteProperty(xcb_window_t win, xcb_atom_t prop) const {
+        xcb_delete_property(_conn.get(), win, prop);
+        xcb_flush(_conn.get());
     }
 
     std::list<xcb_atom_t> XCB::Connector::getPropertiesList(xcb_window_t win) const {

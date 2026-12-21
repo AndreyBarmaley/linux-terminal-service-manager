@@ -1099,8 +1099,8 @@ namespace LTSM {
 #ifdef LTSM_ENCODING_FFMPEG
         // event background
         if(isEncoderFFmpeg()) {
-            asio::dispatch(rfb_strand_, [this, sz = dsz]() {
-                this->encoder_->resizedEvent(sz);
+            asio::dispatch(xcb_strand_, [this, sz = dsz]() {
+                encoder_->resizedEvent(sz);
             });
         }
 #endif
@@ -1183,6 +1183,7 @@ namespace LTSM {
         auto & reg = fb.region();
         Application::debug(DebugType::Rfb, "{}: region: {}", NS_FuncNameV, reg);
 
+        // xcb_strand
         auto packets = encoder_->getFrameBufferPackets(*this, fb);
         StreamBuf sb(fb_packet_size_);
 
@@ -1375,7 +1376,7 @@ namespace LTSM {
         // fixme test color cursors big/little
         // tigervnc 1.15 RGBX32/BGRX32
         // tigervnc 1.16.2 RGBX32/BGRX32
-        const auto cursorFormat = clientPixelFormatReceived() ? clientFormat() : RGBX32;
+        const auto& cursorFormat = clientPixelFormatReceived() ? clientFormat() : fb.pixelFormat();
 
         // StreamBuf
         RFB::EncodePacket sb(256);
@@ -1426,7 +1427,7 @@ namespace LTSM {
     }
 
     void RFB::ServerEncoder::sendEncodingLtsmCursor(uint32_t id, const XCB::Point & hot, const XCB::Size & cur, std::span<const uint8_t> pixels) {
-        Application::debug(DebugType::Rfb, "{}: size: {}, hot: {}", NS_FuncNameV, cur, hot);
+        Application::debug(DebugType::Rfb, "{}: cursor id: {:#010x}, size: {}, hot: {}", NS_FuncNameV, id, cur, hot);
 
         const bool curShow = (1 < cur.width && 1 < cur.height);
         StreamBuf sb(24 + pixels.size() / 3);
@@ -1568,7 +1569,7 @@ namespace LTSM {
             return;
         }
 
-        asio::dispatch(rfb_strand_, [this,opts=std::move(opts),frameRate]() {
+        asio::dispatch(xcb_strand_, [this,opts=std::move(opts),frameRate]() {
             if(isEncoderFFmpeg()) {
             	encoder_->setFps(frameRate);
         	serverScreenUpdateRequest();

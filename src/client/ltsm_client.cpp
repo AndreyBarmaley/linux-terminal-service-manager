@@ -764,16 +764,21 @@ namespace LTSM {
 
     void ClientApp::stopContext(void) {
         try {
-            this->rfbMessagesShutdown();
-
-            recv_cancel_.emit(asio::cancellation_type::terminal);
-            send_cancel_.emit(asio::cancellation_type::terminal);
-            sdl_cancel_.emit(asio::cancellation_type::terminal);
+            asio::post(rfb_strand(), [this]() {
+                this->rfbMessagesShutdown();
+                recv_cancel_.emit(asio::cancellation_type::terminal);
+                send_cancel_.emit(asio::cancellation_type::terminal);
+            });
+            asio::post(sdl_ctx_, [this]() {
+                sdl_cancel_.emit(asio::cancellation_type::terminal);
+                sdl_guard_.reset();
+            });
 #ifdef __UNIX__
-            x11_cancel_.emit(asio::cancellation_type::terminal);
+            asio::post(xcb_strand(), [this]() {
+                x11_cancel_.emit(asio::cancellation_type::terminal);
+            });
 #endif
             signals_.cancel();
-            sdl_guard_.reset();
 
             Application::debug(DebugType::App, "{}: client stopped", NS_FuncNameV);
         } catch(const std::exception & err) {
@@ -1427,7 +1432,7 @@ namespace LTSM {
             }
 
             // pixels data as client format
-            Application::info("{}: create cursor id: {}, size: {}, hot: {}, sdl format: {}, pixels: {}",
+            Application::info("{}: create cursor id: {:#010x}, size: {}, hot: {}, sdl format: {}, pixels: {}",
                                NS_FuncNameV, key, cursz, hot, SDL_GetPixelFormatName(sdlFormat), pixels.size());
 
             auto sf = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), cursz.width,
@@ -1462,6 +1467,18 @@ namespace LTSM {
         SDL_SetCursor((*it).second.cursor.get());
     }
 
+    void ClientApp::clientRecvCursorHideEvent(void) {
+        Application::info("{}: cursor off event", NS_FuncNameV);
+
+        const uint32_t cursorHide = 0xAABBCCDD;
+        if(auto it = cursors.find(cursorHide); cursors.end() != it) {
+            SDL_SetCursor((*it).second.cursor.get());
+            return;
+        }
+
+        clientRecvLtsmCursorEvent(XCB::Point{0,0}, XCB::Size{1,1}, 0, { 0xFF, 0xFF, 0xFF, 0xFF });
+    }
+
     void ClientApp::clientRecvLtsmCursorEvent(const XCB::Point & hot, const XCB::Size & cursz,
                 uint32_t cursorId, std::vector<uint8_t> && pixels) {
         auto it = cursors.find(cursorId);
@@ -1489,7 +1506,7 @@ namespace LTSM {
             }
 
             // pixels data as client format
-            Application::info("{}: create cursor id: {}, size: {}, hot: {}, sdl format: {}, pixels: {}",
+            Application::info("{}: create cursor id: {:#010x}, size: {}, hot: {}, sdl format: {}, pixels: {}",
                                NS_FuncNameV, cursorId, cursz, hot, SDL_GetPixelFormatName(sdlFormat), pixels.size());
 
             auto sf = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), cursz.width,

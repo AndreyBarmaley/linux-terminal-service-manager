@@ -193,6 +193,7 @@ namespace LTSM {
         void clientRecvRichCursorEvent(const XCB::Point&, const XCB::Size&, std::vector<uint8_t> && pixels,
                                        std::vector<uint8_t> && mask) override;
         void clientRecvLtsmCursorEvent(const XCB::Point&, const XCB::Size&, uint32_t cursorId, std::vector<uint8_t> && pixels) override;
+        void clientRecvCursorHideEvent(void) override;
         void clientRecvBellEvent(void) override;
 
 #ifdef __UNIX__

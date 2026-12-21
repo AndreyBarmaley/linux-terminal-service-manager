@@ -83,13 +83,15 @@ namespace LTSM::Connector {
     }
 
     std::string homeRuntime(void) {
-        std::string home("/tmp");
-
         if(auto info = Tools::getUidInfo(getuid()); info->home() != nullptr) {
-            home.assign(info->home());
+            return std::string{info->home()};
         }
 
-        return home;
+        if(auto home = getenv("HOME")) {
+            return std::string{home};
+        }
+
+        return "";
     }
 
     void KeyMap::loadKeymap(const std::string & file) {

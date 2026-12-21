@@ -52,7 +52,6 @@ namespace LTSM {
             std::atomic<xcb_rectangle_t> continueUpdateRegion_;
 
             std::atomic<uint16_t> randrSequence_{0};
-            std::atomic<uint32_t> clientUpdateCursorSerial_{0};
             boost::unordered_flat_map<uint32_t, XCB::Region> cursorsCache_;
 
             XCB::ShmIdShared shm;
@@ -60,6 +59,7 @@ namespace LTSM {
 
             int rfbExitCode_ = 0;
 	    const uint32_t fpsMax_ = 22;
+            uint32_t lastCursorId_ = 0;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;
             uint16_t pressedButtons_ = 0;
@@ -118,7 +118,7 @@ namespace LTSM {
             boost::asio::awaitable<void> minFpsHandler(void);
             void sendDamageFb(void);
             void sendUpdateFb(void);
-            void sendUpdateCursor(uint32_t);
+            void sendUpdateCursor(void);
 
             // server interface
             virtual void stop(void) noexcept = 0;

@@ -718,8 +718,8 @@ namespace LTSM {
         auto log = Application::logger(DebugType::Default);
         spdlog::set_default_logger(log);
 
-        if(debug) {
-            auto file = fmt::format("/var/tmp/.fork_{}_{}.log", appIdent, getpid());
+        if(auto home = getenv("HOME"); home && debug) {
+            auto file = fmt::format("{}/.ltsm/fork_{}_{}.log", home, appIdent, getpid());
             appDebugTypes = DebugType::All;
             appLogSync = true;
             Application::setDebugTarget(DebugTarget::SyslogFile, file);

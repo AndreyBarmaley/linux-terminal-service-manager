@@ -157,6 +157,7 @@ namespace LTSM {
             virtual void clientRecvSetColorMapEvent(const std::vector<Color> &) { /* empty */ }
             virtual void clientRecvBellEvent(void) { /* empty */ }
             virtual void clientRecvCutTextEvent(std::vector<uint8_t> &&) { /* empty */ }
+            virtual void clientRecvCursorHideEvent(void) { /* empty */ }
             virtual void clientRecvRichCursorEvent(const XCB::Point&, const XCB::Size&, std::vector<uint8_t> && pixels, std::vector<uint8_t> && mask) { /* empty */ }
             virtual void clientRecvLtsmCursorEvent(const XCB::Point&, const XCB::Size&, uint32_t cursorId, std::vector<uint8_t> && pixels) { /* empty */ }
             virtual void displayResizeEvent(const XCB::Size &);

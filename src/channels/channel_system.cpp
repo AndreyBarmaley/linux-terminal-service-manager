@@ -308,7 +308,9 @@ void ChannelBase::destroyChannel(CID channel, bool sendEvent) {
 void ChannelBase::shutdownChannels(void) {
     for(auto & ptr : channels_) {
         if(ptr) {
-            ptr->cancel();
+            asio::post(strand_, [ptr]() {
+                ptr->cancel();
+            });
             ptr.reset();
         }
     }

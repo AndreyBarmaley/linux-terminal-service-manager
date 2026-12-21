@@ -69,7 +69,8 @@ namespace LTSM {
                 SessionAuthenticated = 1 << 23,
                 DisplaySwitchProcessed = 1 << 24,
                 DisplayNoDamage = 1 << 25,
-                XcbAllowMessages = 1 << 26
+                XcbAllowMessages = 1 << 26,
+                XcbCursorChanged = 1 << 27
             };
         }
 
@@ -199,6 +200,10 @@ namespace LTSM {
 
             bool serverXcbAllowMessages(void) const {
                 return isFlag(ServerFlags::XcbAllowMessages);
+            }
+
+            bool serverXcbCursorChanged(void) const {
+                return isFlag(ServerFlags::XcbCursorChanged);
             }
         };
 

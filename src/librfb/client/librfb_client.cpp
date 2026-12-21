@@ -451,12 +451,15 @@ namespace LTSM {
     }
 
     void RFB::ClientDecoder::rfbMessagesShutdown(void) {
+        // rfb strand
         shutdownChannels();
-        packets_channel_.close();
-        incr_update_timer_.cancel();
-        if(stream_) {
-            stream_->close();
-        }
+        asio::dispatch(rfb_strand_, [this]() {
+            packets_channel_.close();
+            incr_update_timer_.cancel();
+            if(stream_) {
+                stream_->close();
+            }
+        });
     }
 
     asio::awaitable<void> RFB::ClientDecoder::sendQueueAwait(void) {
@@ -1018,7 +1021,7 @@ namespace LTSM {
         Application::debug(DebugType::Rfb, "{}: decoding region: {}", NS_FuncNameV, reg);
 
         if(reg.isEmpty()) {
-            Application::info("{}: cursor off event", NS_FuncNameV);
+            clientRecvCursorHideEvent();
         } else {
             BinaryBuf buf;
             const uint32_t cursorId = co_await stream_->async_recv_be32();
@@ -1045,7 +1048,7 @@ namespace LTSM {
         Application::debug(DebugType::Rfb, "{}: decoding region: {}", NS_FuncNameV, reg);
 
         if(reg.isEmpty()) {
-            Application::warning("{}: CURSOR OFF event", NS_FuncNameV);
+            clientRecvCursorHideEvent();
         } else {
             const auto bufsz = static_cast<uint32_t>(reg.width) * reg.height * clientFormat().bytePerPixel();
             const auto masksz = std::floor((static_cast<uint32_t>(reg.width) + 7) / 8) * reg.height;
