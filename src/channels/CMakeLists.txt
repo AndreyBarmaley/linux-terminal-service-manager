@@ -1,6 +1,8 @@
 # LTSM channels
 
-if(UNIX)
+if(APPLE)
+    target_compile_definitions(${CUR_TARGET} PRIVATE LTSM_NO_STREAM_FILE)
+elseif(UNIX)
     # linux asio::stream_file
     pkg_search_module(URING REQUIRED liburing)
     target_compile_definitions(${CUR_TARGET} PRIVATE BOOST_ASIO_HAS_IO_URING LTSM_ASIO_HAS_STREAM_FILE)
