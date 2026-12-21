@@ -37,7 +37,7 @@ namespace LTSM::Connector {
     /* ConnectorLtsm */
     ConnectorLtsm::ConnectorLtsm(const std::filesystem::path & confile, bool debug)
         : DBusProxy(ConnectorType::LTSM, confile, debug)
-        , RFB::X11Server(ioc())
+        , RFB::X11Server(get_executor())
         , transfer_strand_{get_executor()} {
         setFlag(RFB::ServerFlags::DesktopResizeSupported);
     }
@@ -51,7 +51,7 @@ namespace LTSM::Connector {
         Application::info("{}: remote addr: {}", NS_FuncNameV, remoteAddress());
 
         setFlag(RFB::ServerFlags::DisplayNoDamage, config().getBoolean("vnc:xcb:nodamage", false));
-        asio::co_spawn(DBusProxy::ioc(), rfbCommunicationAwait(), asio::detached);
+        asio::co_spawn(get_executor(), rfbCommunicationAwait(), asio::detached);
 
         BoostContext::run();
         return 0;
@@ -61,7 +61,7 @@ namespace LTSM::Connector {
         if(stop_flag_.test_and_set()) {
             return;
         }
-        asio::post(ioc(), [this]() { asioStop(); });
+        asio::post(get_executor(), [this]() { asioStop(); });
     }
 
     void ConnectorLtsm::asioStop(void) {
@@ -89,7 +89,7 @@ namespace LTSM::Connector {
         auto ret = prom.get_future();
         if(1 < concurency()) {
             // job background
-            boost::asio::post(ioc(), [promise=std::move(prom), job=std::move(func), reg]() mutable {
+            boost::asio::post(get_executor(), [promise=std::move(prom), job=std::move(func), reg]() mutable {
                 try {
                     promise.set_value(job(reg));
                 } catch(const std::exception&) {
@@ -124,7 +124,7 @@ namespace LTSM::Connector {
             auto xauthFile = busDisplayAuthFile(newDisplay);
             co_await xcbConnectAwait(newDisplay, xauthFile, *this);
             // send later
-            asio::post(ioc(), std::bind(&ConnectorLtsm::busShutdownDisplay, this, oldDisplay));
+            asio::post(get_executor(), std::bind(&ConnectorLtsm::busShutdownDisplay, this, oldDisplay));
         }
 
         xcbShmInit(userUid);
@@ -263,7 +263,7 @@ namespace LTSM::Connector {
 #ifdef LTSM_WITH_GSSAPI
 
         if(auto info = ServerEncoder::authInfo(); ! info.first.empty()) {
-            asio::co_spawn(ioc(), [this,login=info.first]() -> asio::awaitable<void> {
+            asio::co_spawn(get_executor(), [this,login=info.first]() -> asio::awaitable<void> {
                 helperSetSessionLoginPassword(displayNum(), login, "", false);
                 // not so fast
                 auto ex = co_await asio::this_coro::executor;

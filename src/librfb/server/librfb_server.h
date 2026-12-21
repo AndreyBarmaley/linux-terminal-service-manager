@@ -306,7 +306,7 @@ namespace LTSM {
             }
 
           public:
-            ServerEncoder(const boost::asio::any_io_executor&);
+            ServerEncoder(boost::asio::any_io_executor);
             ~ServerEncoder() = default;
 
             inline boost::asio::strand<boost::asio::any_io_executor> rfb_strand(void) const { return rfb_strand_; }

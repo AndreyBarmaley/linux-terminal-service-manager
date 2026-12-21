@@ -675,14 +675,7 @@ namespace LTSM::LoginHelper {
 
             // xcb pool events (processed xcb::damage/fixes/randr/xkb events)
             if(auto xcbEvent = XCB::RootDisplay::pollEvent()) {
-                // check extension error
-                if(auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB))) {
-                    uint16_t opcode = 0;
-
-                    if(extXkb->isEventError(xcbEvent, & opcode)) {
-                        Application::warning("{}: {} error: {:#06x}", NS_FuncNameV, "xkb", opcode);
-                    }
-                }
+                std::this_thread::yield();
             }
         } else if(ev->timerId() == timerReloadUsers && loginAutoComplete) {
             reloadUsersList();

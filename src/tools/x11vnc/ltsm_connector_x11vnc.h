@@ -33,9 +33,8 @@ namespace LTSM {
     namespace Connector {
         /* Connector::VNC */
         class X11VNC : public RFB::X11Server {
-            const size_t thread_num_{4};
-            [[maybe_unused]] boost::asio::io_context& ioc_;
-            boost::asio::thread_pool thread_pool_{thread_num_};
+            const size_t thread_num_;
+            boost::asio::any_io_executor exe_;
             std::unordered_map<uint32_t, int> keymap_;
 
             const JsonObject* config_ = nullptr;
@@ -70,7 +69,7 @@ namespace LTSM {
             bool loadKeymap(void);
 
           public:
-            X11VNC(boost::asio::io_context &, const JsonObject & jo);
+            X11VNC(boost::asio::any_io_executor, size_t thr_num, const JsonObject & jo);
 
             uint16_t encodingThreads(void) const override;
             std::future<BinaryBuf> postEncoderJob(RFB::PostEncoderJobCb &&, XCB::Region reg) override;

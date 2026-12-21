@@ -87,11 +87,9 @@ namespace LTSM::Connector {
             return std::string{info->home()};
         }
 
-        if(auto home = getenv("HOME")) {
-            return std::string{home};
-        }
-
-        return "";
+        
+        Application::error("{}: HOME failed", NS_FuncNameV);
+        throw rdp_error(NS_FuncNameS);
     }
 
     void KeyMap::loadKeymap(const std::string & file) {
@@ -125,34 +123,21 @@ namespace LTSM::Connector {
     }
 #endif
 
-    BoostContext::BoostContext(uint16_t concurency)
-        : concurency_{std::min(static_cast<uint16_t>(std::thread::hardware_concurrency()), concurency)}, ioc_{concurency_} {
-    }
-
     void BoostContext::run() {
-        if(1 < concurency()) {
-            Application::info("{}: use threads: {}", NS_FuncNameV, concurency());
-            boost::asio::thread_pool thread_pool{concurency()};
-
-            for(auto it = 0; it < concurency(); ++it) {
-                asio::post(thread_pool, [this](){ ioc_.run(); });
-            }
-
-            thread_pool.join();
-        } else {
-            ioc_.run();
-        }
+        Application::info("{}: use threads: {}", NS_FuncNameV, concurency());
+        thread_pool_.join();
     }
 
     /* DBusProxy */
     DBusProxy::DBusProxy(const ConnectorType & type, const std::filesystem::path & confile, bool debug)
-        : ApplicationJsonConfig("ltsm_connector", confile), BoostContext(config().getInteger("encoding:threads", 2)),
+        : ApplicationJsonConfig("ltsm_connector", confile)
+        , BoostContext(std::clamp(static_cast<uint>(config().getInteger("encoding:threads")), 2u, std::thread::hardware_concurrency())),
 #ifdef SDBUS_2_0_API
         ProxyInterfaces(sdbus::createSystemBusConnection(), sdbus::ServiceName {LTSM::dbus_manager_service_name}, sdbus::ObjectPath {LTSM::dbus_manager_service_path}),
 #else
         ProxyInterfaces(sdbus::createSystemBusConnection(), LTSM::dbus_manager_service_name, LTSM::dbus_manager_service_path),
 #endif
-        timer_idle_session_{ioc()}
+        timer_idle_session_{get_executor()}
     {
         remoteAddr_.assign("local");
 
@@ -291,7 +276,7 @@ namespace LTSM::Connector {
             Application::debug(DebugType::Dbus, "{}: display: {}",
                                NS_FuncNameV, display);
 
-            asio::dispatch(ioc(), [this, display]() {
+            asio::dispatch(get_executor(), [this, display]() {
                 this->busConnectorAlive(display);
             });
         }

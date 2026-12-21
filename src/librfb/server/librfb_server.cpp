@@ -82,7 +82,7 @@ namespace LTSM {
     }
 
     // ServerEncoder
-    RFB::ServerEncoder::ServerEncoder(const boost::asio::any_io_executor& ctx)
+    RFB::ServerEncoder::ServerEncoder(boost::asio::any_io_executor ctx)
         : ChannelListener(ctx), ClientFlags(ClientFlags::TrueColor),
         rfb_strand_{ctx}, xcb_strand_{ctx}, wait_fbupdate_{xcb_strand_},
         packets_channel_{rfb_strand_, TransferChannelSize} {

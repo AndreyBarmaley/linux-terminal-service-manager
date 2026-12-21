@@ -35,12 +35,10 @@ namespace LTSM {
     using ConnectorPtr = std::unique_ptr<Connector::X11VNC>;
 
     class X11Vnc : public ApplicationJsonConfig {
-        boost::asio::io_context ioc_;
-        boost::asio::signal_set signals_;
         boost::asio::cancellation_signal coro_cancel_;
 
-        boost::asio::awaitable<void> startInetd(void);
-        boost::asio::awaitable<void> startSocket(uint16_t port);
+        boost::asio::awaitable<void> startInetd(boost::asio::any_io_executor ctx, size_t threads);
+        boost::asio::awaitable<void> startSocket(boost::asio::any_io_executor ctx, size_t threads, uint16_t port);
         std::forward_list<Connector::X11VNC> clients_;
 
       public:

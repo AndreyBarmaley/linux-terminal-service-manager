@@ -3330,10 +3330,7 @@ namespace LTSM {
         return ev;
     }
 
-    xcb_keycode_t XCB::RootDisplay::keysymToKeycode(xcb_keysym_t keysym) const {
-        return keysymGroupToKeycode(keysym, _modXkb ? _modXkb->getLayoutGroup() : 0);
-    }
-
+/*
     std::pair<xcb_keycode_t, int> XCB::RootDisplay::keysymToKeycodeGroup(xcb_keysym_t keysym) const {
         auto empty = std::make_pair<xcb_keycode_t, int>(NULL_KEYCODE, -1);
         auto xcbReply = getReplyFunc2(xcb_get_keyboard_mapping, _conn.get(), _setup->min_keycode, _setup->max_keycode - _setup->min_keycode + 1);
@@ -3529,45 +3526,8 @@ namespace LTSM {
 
         return keycode;
     }
-    /*
-        void XCB::RootDisplay::fakeInputKeycode(xcb_keycode_t keycode, bool pressed) const
-        {
-            if(_modTest)
-            {
-                _modTest->fakeInputRaw(_screen->root, pressed ? XCB_KEY_PRESS : XCB_KEY_RELEASE, keycode, 0, 0);
-            }
-        }
-
-        void XCB::RootDisplay::fakeInputKeysym(xcb_keysym_t keysym, bool pressed)
-        {
-            auto keycode = keysymToKeycode(keysym);
-
-            if(keycode == NULL_KEYCODE)
-            {
-                auto [keysymKeycode, keysymGroup] = keysymToKeycodeGroup(keysym);
-
-                if(keysymKeycode != NULL_KEYCODE)
-                {
-                    if(pressed)
-                    {
-                        Application::debug(DebugType::Xcb, "{}: keysym {:#010x} was found the another group {}, switched it", NS_FuncNameV, keysym, keysymGroup);
-                    }
-
-                    if(_modXkb)
-                    {
-                        _modXkb->switchLayoutGroup(keysymGroup);
-                    }
-
-                    keycode = keysymKeycode;
-                }
-            }
-
-            if(keycode != NULL_KEYCODE)
-            {
-                fakeInputKeycode(keycode, pressed);
-            }
-        }
     */
+
     void XCB::RootDisplay::fillBackground(uint8_t r, uint8_t g, uint8_t b) {
         fillRegion(r, g, b, region());
     }

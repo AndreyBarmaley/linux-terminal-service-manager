@@ -35,8 +35,7 @@
 namespace LTSM {
     namespace RFB {
         class X11Server : public ServerEncoder, public XCB::SelectionSource, public XCB::SelectionRecipient, protected XCB::RootDisplay {
-            boost::asio::io_context & ioc_;
-
+            boost::asio::any_io_executor ioc_;
             std::vector<uint8_t> clientClipboard_;
 
             boost::asio::signal_set signals_;
@@ -58,7 +57,7 @@ namespace LTSM {
             std::optional<TimePoint> damage_tp_;
 
             int rfbExitCode_ = 0;
-	    const uint32_t fpsMax_ = 22;
+	    [[maybe_unused]] const uint32_t fpsMax_ = 22;
             uint32_t lastCursorId_ = 0;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;
@@ -138,9 +137,9 @@ namespace LTSM {
             void cursorRequest(uint32_t);
 
           public:
-            X11Server(boost::asio::io_context & ctx)
-                : RFB::ServerEncoder(ctx.get_executor()), ioc_{ctx}, signals_{ctx.get_executor()},
-                    clipboard_ready_{ctx.get_executor()} {}
+            X11Server(boost::asio::any_io_executor ctx)
+                : RFB::ServerEncoder(ctx), ioc_{ctx}, signals_{ctx},
+                    clipboard_ready_{ctx} {}
             ~X11Server() = default;
 
             boost::asio::awaitable<int> rfbCommunicationAwait(void);

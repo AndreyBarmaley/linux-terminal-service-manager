@@ -53,7 +53,7 @@ namespace LTSM {
     };
 
     class BoostContext {
-        const size_t concurency_ = 1;
+        const size_t concurency_ = 2;
         boost::asio::thread_pool thread_pool_;
 
       protected:

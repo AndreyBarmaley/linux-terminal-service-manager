@@ -45,9 +45,7 @@ namespace LTSM {
 
     /* X11Vnc */
     X11Vnc::X11Vnc(int argc, const char** argv)
-        : ApplicationJsonConfig("ltsm_x11vnc")
-        , ioc_{}
-        , signals_{ioc_.get_executor(), SIGTERM, SIGINT} {
+        : ApplicationJsonConfig("ltsm_x11vnc") {
         configSetInteger("display", 0);
         configSetInteger("port", 5900);
         configSetInteger("threads", 2);
@@ -157,17 +155,17 @@ namespace LTSM {
         }
     }
 
-    asio::awaitable<void> X11Vnc::startSocket(uint16_t port) {
-        asio::ip::tcp::acceptor acceptor(ioc_, {asio::ip::tcp::v4(), port});
+    asio::awaitable<void> X11Vnc::startSocket(boost::asio::any_io_executor ctx, size_t threads, uint16_t port) {
+        asio::ip::tcp::acceptor acceptor(ctx, {asio::ip::tcp::v4(), port});
         Application::info("listen inet port: {}", port);
 
         while (true) {
             asio::ip::tcp::socket sock = co_await acceptor.async_accept(asio::use_awaitable);
             auto ep = sock.remote_endpoint();
             Application::info("accepted client: {}", ep.address().to_string());
-            asio::co_spawn(ioc_, [this, sock=std::move(sock)]() mutable -> asio::awaitable<void> {
+            asio::co_spawn(ctx, [this, threads, sock=std::move(sock)]() mutable -> asio::awaitable<void> {
                 try {
-                    clients_.emplace_front(ioc_, config());
+                    clients_.emplace_front(sock.get_executor(), threads, config());
                     auto& conn = clients_.front();
                     conn.assignSocket(std::move(sock));
                     co_await conn.rfbCommunicationAwait();
@@ -181,11 +179,11 @@ namespace LTSM {
         co_return;
     }
 
-    asio::awaitable<void> X11Vnc::startInetd(void) {
+    asio::awaitable<void> X11Vnc::startInetd(boost::asio::any_io_executor ctx, size_t threads) {
         const int fd = dup(STDIN_FILENO);
 
         try {
-            clients_.emplace_front(ioc_, config());
+            clients_.emplace_front(ctx, threads, config());
             auto& conn = clients_.front();
             conn.assignSocketFd(fd);
             co_await conn.rfbCommunicationAwait();
@@ -197,13 +195,19 @@ namespace LTSM {
     }
 
     int X11Vnc::start(void) {
-        Application::info("x11vnc version: {}", LTSM_X11VNC_VERSION);
+        const size_t threads = std::clamp(static_cast<uint>(configGetInteger("threads")), 2u, std::thread::hardware_concurrency());
+        Application::info("x11vnc version: {}, threads: {}", LTSM_X11VNC_VERSION, threads);
 
         if(configGetBoolean("background") && fork()) {
             return 0;
         }
 
-        signals_.async_wait([&](const system::error_code& ec, int signal) {
+        boost::asio::thread_pool thread_pool{threads};
+        auto exe = thread_pool.get_executor();
+
+        boost::asio::signal_set signals{exe, SIGTERM, SIGINT};
+
+        signals.async_wait([this](const system::error_code& ec, int signal) {
             if(ec != asio::error::operation_aborted) {
                 if(signal == SIGTERM || signal == SIGINT) {
                     coro_cancel_.emit(asio::cancellation_type::terminal);
@@ -212,13 +216,13 @@ namespace LTSM {
         });
 
         if(configGetBoolean("inetd")) {
-            asio::co_spawn(ioc_, startInetd(), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
+            asio::co_spawn(exe, startInetd(exe, threads), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
         } else {
-            const uint16_t port = configGetInteger("port");
-            asio::co_spawn(ioc_, startSocket(port), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
+            const uint16_t port = std::abs(configGetInteger("port"));
+            asio::co_spawn(exe, startSocket(exe, threads, port), asio::bind_cancellation_slot(coro_cancel_.slot(), asio::detached));
         }
 
-        ioc_.run();
+        thread_pool.join();
         return EXIT_SUCCESS;
     }
 }

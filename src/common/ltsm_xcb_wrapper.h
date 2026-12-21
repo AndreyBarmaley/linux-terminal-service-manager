@@ -316,11 +316,13 @@ namespace LTSM {
         // Module
         enum class Module { SHM, DAMAGE, WINDAMAGE, XFIXES, WINFIXES, RANDR, TEST, XKB, SELECTION_COPY, SELECTION_PASTE };
 
-        struct ModuleExtension {
+        class ModuleExtension {
+        protected:
             std::weak_ptr<xcb_connection_t> conn;
             Module type;
             const xcb_query_extension_reply_t* ext = nullptr;
 
+        public:
             ModuleExtension(const std::weak_ptr<xcb_connection_t> & ptr, const Module & mod) : conn(ptr), type(mod) {}
 
             virtual ~ModuleExtension() = default;
@@ -343,7 +345,8 @@ namespace LTSM {
 
         using FixesRegionIdPtr = std::unique_ptr<FixesRegionId>;
 
-        struct ModuleFixes : ModuleExtension {
+        class ModuleFixes : public ModuleExtension {
+        public:
             explicit ModuleFixes(const ConnectionShared &);
 
             FixesRegionIdPtr createRegion(void) const;
@@ -356,9 +359,10 @@ namespace LTSM {
             std::vector<xcb_rectangle_t> fetchRegions(const xcb_xfixes_region_t &) const;
         };
 
-        struct ModuleWindowFixes : public ModuleFixes {
+        class ModuleWindowFixes : public ModuleFixes {
             xcb_window_t win = 0;
 
+        public:
             explicit ModuleWindowFixes(const ConnectionShared &, xcb_drawable_t win);
             ~ModuleWindowFixes();
 
@@ -366,14 +370,17 @@ namespace LTSM {
             std::string getCursorName(const xcb_cursor_t &) const;
         };
 
-        struct ModuleDamage : ModuleExtension {
+        class ModuleDamage : public ModuleExtension {
+        public:
             explicit ModuleDamage(const ConnectionShared &);
         };
 
-        struct ModuleWindowDamage : public ModuleDamage {
+        class ModuleWindowDamage : public ModuleDamage {
+        protected:
             xcb_drawable_t win = 0;
             xcb_damage_damage_t xid = 0;
 
+        public:
             explicit ModuleWindowDamage(const ConnectionShared &, xcb_drawable_t win, xcb_damage_report_level_t level);
             ~ModuleWindowDamage();
 
@@ -385,19 +392,21 @@ namespace LTSM {
             bool subtrackRegion(const Region &) const;
         };
 
-        struct  ModuleWinFixesDamage : public ModuleWindowDamage {
+        class  ModuleWinFixesDamage : public ModuleWindowDamage {
             XCB::FixesRegionIdPtr fixes;
 
+        public:
             explicit ModuleWinFixesDamage(const ConnectionShared & ptr, xcb_drawable_t win, XCB::FixesRegionIdPtr);
             ~ModuleWinFixesDamage() = default;
 
             std::vector<xcb_rectangle_t> fetchDamageRegions(void) const;
         };
 
-        struct ModuleTest : ModuleExtension {
+        class ModuleTest : public ModuleExtension {
             xcb_window_t screen = 0;
             mutable std::bitset<256> pressed_;
 
+        public:
             explicit ModuleTest(const ConnectionShared &, xcb_window_t win);
             ~ModuleTest();
 
@@ -632,7 +641,7 @@ namespace LTSM {
                 uint16_t height = 0;
             };
 
-            std::atomic<update_geometry> _geometry{};
+            std::atomic<update_geometry> _geometry{update_geometry{}};
 
 #ifdef LTSM_WITH_XCB_ERRORS
             std::unique_ptr<ErrorContext> _error;
@@ -696,7 +705,6 @@ namespace LTSM {
         enum InitModules { All = 0xFFFF, Shm = 0x0001, Damage = 0x0002, XFixes = 0x0004, RandR = 0x0008, Test = 0x0010, Xkb = 0x0020, SelCopy = 0x0040, SelPaste = 0x0080 };
 
         class RootDisplay : public Connector {
-          protected:
             std::unique_ptr<ModuleShm> _modShm;
             std::unique_ptr<ModuleWindowFixes> _modWinFixes;
             std::unique_ptr<ModuleTest> _modTest;
@@ -710,11 +718,13 @@ namespace LTSM {
             xcb_format_t* _format = nullptr;
             xcb_visualtype_t* _visual = nullptr;
 
-            xcb_keycode_t keysymToKeycode(xcb_keysym_t) const;
+          private:
+/*
             xcb_keycode_t keysymToKeycodeAuto(xcb_keysym_t) const;
             xcb_keycode_t keysymGroupToKeycode(xcb_keysym_t, int group) const;
             std::pair<xcb_keycode_t, int> keysymToKeycodeGroup(xcb_keysym_t keysym) const;
             xcb_keysym_t keycodeGroupToKeysym(xcb_keycode_t, int group, bool shifted = false) const;
+*/
 
           protected:
             const ModuleExtension* getExtensionConst(const Module &) const;

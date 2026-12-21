@@ -30,7 +30,8 @@ using namespace std::chrono_literals;
 using namespace boost;
 
 namespace LTSM {
-    Connector::X11VNC::X11VNC(asio::io_context & ctx, const JsonObject & jo) : RFB::X11Server(ctx), ioc_{ctx} {
+    Connector::X11VNC::X11VNC(boost::asio::any_io_executor ctx, size_t thr_num, const JsonObject & jo)
+        : RFB::X11Server(ctx), thread_num_{thr_num}, exe_{ctx} {
         config_ = & jo;
         remoteaddr_.assign("local");
 
@@ -162,7 +163,7 @@ namespace LTSM {
         std::promise<BinaryBuf> prom;
         auto ret = prom.get_future();
 
-        boost::asio::post(thread_pool_, [promise=std::move(prom), job=std::move(func), reg]() mutable {
+        boost::asio::post(exe_, [promise=std::move(prom), job=std::move(func), reg]() mutable {
             try {
                 promise.set_value(job(reg));
             } catch(const std::exception&) {

@@ -790,7 +790,6 @@ namespace LTSM {
     asio::awaitable<void> ClientApp::x11EventsLoop(void) {
         auto ex = co_await asio::this_coro::executor;
         asio::posix::stream_descriptor sd{ex, XCB::RootDisplay::getFd()};
-        auto extXkb = static_cast<const XCB::ModuleXkb*>(XCB::RootDisplay::getExtensionConst(XCB::Module::XKB));
 
         try {
             for(;;) {
@@ -803,12 +802,7 @@ namespace LTSM {
                 co_await sd.async_wait(asio::posix::stream_descriptor::wait_read, asio::use_awaitable);
 
                 while(auto ev = XCB::RootDisplay::pollEvent()) {
-                    if(extXkb) {
-                        uint16_t opcode = 0;
-                        if(extXkb->isEventError(ev, & opcode)) {
-                            Application::warning("{}: {} error: {:#06x}", NS_FuncNameV, "xkb", opcode);
-                        }
-                    }
+                    std::this_thread::yield();
                 }
             }
         } catch(const system::system_error& err) {

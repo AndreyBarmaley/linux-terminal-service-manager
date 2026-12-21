@@ -25,6 +25,7 @@ class X11Test : public XCB::RootDisplay {
             Application::info("pixmap format: depth: {}, bpp: {}", iter.data->depth, iter.data->bits_per_pixel);
         }
 
+/*
         for(auto dIter = xcb_screen_allowed_depths_iterator(_screen); dIter.rem; xcb_depth_next(& dIter)) {
             Application::info("allowed depth: {}, visuals: {}", dIter.data->depth, dIter.data->visuals_len);
 
@@ -32,7 +33,7 @@ class X11Test : public XCB::RootDisplay {
                 Application::info("visual id: {:#04x}, class: {:#04x}, bits per rgb value: {}, red: {:#010x}, green: {:#010x}, blue: {:#010x}, color entries: {}",
                                   vIter.data->visual_id, vIter.data->_class, vIter.data->bits_per_rgb_value, vIter.data->red_mask, vIter.data->green_mask, vIter.data->blue_mask, vIter.data->colormap_entries);
         }
-
+*/
         return true;
     }
 

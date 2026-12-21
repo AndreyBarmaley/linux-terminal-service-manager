@@ -33,6 +33,7 @@
 #include "ltsm_application.h"
 #include "ltsm_sdl_wrapper.h"
 #include "ltsm_sdl_keysyms.h"
+#include "ltsm_xcb_keysyms.h"
 #include "ltsm_xcb_wrapper.h"
 
 using namespace std::chrono_literals;
@@ -49,11 +50,13 @@ namespace LTSM {
         asio::cancellation_signal x11_cancel_;
 
         XCB::ShmIdShared shm_;
+        std::unique_ptr<ModuleKeySyms> mod_keysyms_;
         SDL::Clipboard clip_;
 
       public:
         SDL2X11(const char* title, const XCB::Size & winsz, bool accel)
             : XCB::RootDisplay(-1), SDL::Window(title, XCB::RootDisplay::size(), winsz, 0, accel) {
+            mod_keysyms_ = std::make_unique<ModuleKeySyms>(RootDisplay::xcb_ptr());
         }
 
         /*
@@ -146,10 +149,10 @@ namespace LTSM {
                 throw system::system_error(asio::error::operation_aborted);
             }
 
-            asio::post(x11_strand_, [this, keysym = ev->keysym, pressed = (ev->type == SDL_KEYDOWN)](){
+            asio::post(x11_strand_, [this, scancode = ev->keysym.scancode, pressed = (ev->type == SDL_KEYDOWN)](){
                 if(auto test = static_cast<const XCB::ModuleTest*>(XCB::RootDisplay::getExtension(XCB::Module::TEST))) {
-                    int xksym = SDL::scancodeToX11Keysym(keysym.scancode);
-                    auto keycode = XCB::RootDisplay::keysymToKeycode(xksym ? xksym : keysym.sym);
+                    auto keysym = SDL::scancodeToX11Keysym(scancode);
+                    auto keycode = mod_keysyms_->getKeycode(keysym);
                     test->screenInputKeycode(keycode, pressed);
                 }
             });

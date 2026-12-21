@@ -69,16 +69,15 @@ namespace LTSM::Connector {
     };
 
     class BoostContext {
-        const uint16_t concurency_ = 1;
-        boost::asio::io_context ioc_;
-        
+        const size_t concurency_ = 2;
+        boost::asio::thread_pool thread_pool_;
+
       protected:
-        inline boost::asio::io_context & ioc(void) { return ioc_; }
-        inline uint16_t concurency(void) const { return concurency_; }
-        boost::asio::any_io_executor get_executor(void) { return ioc_.get_executor(); }
+        inline size_t concurency(void) const { return concurency_; }
+        boost::asio::any_io_executor get_executor(void) { return thread_pool_.get_executor(); }
 
       public:
-        explicit BoostContext(uint16_t concurency);
+        explicit BoostContext(size_t concurency) : concurency_{concurency}, thread_pool_{concurency_} {}
         ~BoostContext() = default;
 
         void run(void);

@@ -415,8 +415,8 @@ namespace LTSM::Connector {
     ConnectorRdp::ConnectorRdp(const std::filesystem::path & confile, int fd, bool debug)
         : DBusProxy(ConnectorType::RDP, confile, debug)
         , socket_fd_{fd}
-        , xcb_strand_{asio::make_strand(ioc())}
-        , rdp_strand_{asio::make_strand(ioc())}
+        , xcb_strand_{get_executor()}
+        , rdp_strand_{get_executor()}
         , tm_not_activated_{rdp_strand_} {
 
         // load keymap
@@ -552,7 +552,7 @@ namespace LTSM::Connector {
             return;
         }
 
-        asio::post(ioc(), [this]() {
+        asio::post(get_executor(), [this]() {
             stopContext();
         });
     }
@@ -736,7 +736,7 @@ namespace LTSM::Connector {
             auto xauthFile = busDisplayAuthFile(newDisplay);
             co_await xcbConnectAwait(newDisplay, xauthFile, *this);
             // send later
-            asio::post(ioc(), std::bind(&ConnectorRdp::busShutdownDisplay, this, oldDisplay));
+            asio::post(get_executor(), std::bind(&ConnectorRdp::busShutdownDisplay, this, oldDisplay));
         }
 
         if(auto wsz = RootDisplay::size(); wsz != csz) {
