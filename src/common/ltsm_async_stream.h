@@ -385,7 +385,7 @@ namespace LTSM {
         }
     };
 
-#ifdef __UNIX__
+#if defined(__UNIX__) || defined(__APPLE__)
     using AsyncStreamDescriptor   = AsyncStream<boost::asio::posix::stream_descriptor>;
 #else
     using AsyncStreamDescriptor   = AsyncStream<boost::asio::windows::stream_handle>;
