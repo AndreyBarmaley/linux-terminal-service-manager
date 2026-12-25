@@ -48,6 +48,11 @@ jobs:
            libavdevice-dev libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev \
            libaudit-dev libspdlog-dev libboost-dev libpipewire-0.3-dev libgmock-dev libgtest-dev libkrb5-dev
 
+      - name: Remove preinstalled PHP
+        run: |
+         sudo apt-get purge -y 'php*' || true
+         sudo dpkg --configure -a
+
       - name: Cache SonarCloud packages
         uses: actions/cache@v5
         with:
