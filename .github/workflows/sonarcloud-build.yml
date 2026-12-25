@@ -22,6 +22,11 @@ jobs:
         with:
           fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
 
+      - name: Remove preinstalled PHP
+        run: |
+         sudo apt-get purge -y 'php*' || true
+         sudo dpkg --configure -a
+
       - name: Update packages
         run: |
          sudo apt-get update
