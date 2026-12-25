@@ -93,7 +93,7 @@ if(LTSM_BUILD_SERVER)
         project(ltsm_service)
         set(CUR_TARGET ltsm_service)
 
-        CommonDefaults(SDBUS JSON SYSTEMD ZLIB BOOST)
+        CommonDefaults(SDBUS JSON SYSTEMD ZLIB BOOST OPENSSL)
 
         add_executable(${CUR_TARGET} ltsm_service_adaptor.h ltsm_display_proxy.h)
 

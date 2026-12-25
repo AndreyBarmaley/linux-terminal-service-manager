@@ -66,7 +66,7 @@ namespace LTSM {
 
           protected:
             boost::asio::awaitable<void> rfbStart(void);
-            void rfbStop(void);
+            void asioStop(void);
 
             // root display
             void xcbDamageNotifyEvent(const xcb_rectangle_t &, uint8_t level) override;

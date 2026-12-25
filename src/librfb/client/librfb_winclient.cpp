@@ -36,6 +36,9 @@ namespace LTSM {
     RFB::WinClient::WinClient(const asio::any_io_executor& ctx) : ClientDecoder(ctx) {
     }
 
+    void RFB::WinClient::xcbStop(void) {
+    }
+
     void RFB::WinClient::extClipboardSendBuf(std::vector<uint8_t>&& buf) {
         Application::debug(DebugType::X11Cli, "{}, length: {}", NS_FuncNameV, buf.size());
         sendCutText(buf, true);

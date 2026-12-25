@@ -650,11 +650,13 @@ namespace LTSM {
 
     void RFB::ServerEncoder::asioStop(void) {
         shutdownChannels();
-        packets_channel_.close();
-        if(stream_) {
-            stream_->close();
-        }
-        wait_fbupdate_.cancel();
+        asio::dispatch(rfb_strand_,[this](){
+            wait_fbupdate_.cancel();
+            packets_channel_.close();
+            if(stream_) {
+                stream_->close();
+            }
+        });
     }
 
     asio::awaitable<void> RFB::ServerEncoder::sendQueueAwait(void) {

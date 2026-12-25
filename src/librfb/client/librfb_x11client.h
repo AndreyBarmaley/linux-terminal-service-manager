@@ -63,6 +63,7 @@ namespace LTSM {
 
             // x11 event
             void xcbDisplayConnectedEvent(void) override;
+            void xcbStop(void) override;
 
           public:
             X11Client(const boost::asio::any_io_executor&);

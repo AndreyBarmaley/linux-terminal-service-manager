@@ -72,7 +72,7 @@ namespace LTSM::Connector {
                 clientDisconnectedEvent(displayNum());
             }
 
-            X11Server::rfbStop();
+            X11Server::asioStop();
             DBusProxy::asioStop();
 
         } catch(const std::exception & err) {

@@ -450,7 +450,7 @@ namespace LTSM {
         return server_pf_;
     }
 
-    void RFB::ClientDecoder::rfbMessagesShutdown(void) {
+    void RFB::ClientDecoder::rfbStop(void) {
         // rfb strand
         shutdownChannels();
         asio::dispatch(rfb_strand_, [this]() {
@@ -498,11 +498,11 @@ namespace LTSM {
         } catch(const system::system_error& err) {
             if(auto ec = err.code(); ec != asio::error::operation_aborted) {
                 Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                rfbMessagesShutdown();
+                rfbStop();
             }
         } catch(const std::exception& err) {
             Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            rfbMessagesShutdown();
+            rfbStop();
         }
 
         co_return;

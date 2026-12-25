@@ -152,7 +152,7 @@ namespace LTSM {
     }
 
     void Connector::X11VNC::stop(void) noexcept {
-        X11Server::rfbStop();
+        X11Server::asioStop();
     }
 
     uint16_t Connector::X11VNC::encodingThreads(void) const {

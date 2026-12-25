@@ -123,6 +123,9 @@ namespace LTSM {
                 asyncSendBuf(BinaryBuf(span));
             }
 
+            void rfbStop(void);
+            virtual void xcbStop(void) {}
+
           public:
             ClientDecoder(const boost::asio::any_io_executor& ctx)
                 : ChannelClient(ctx)
@@ -135,7 +138,6 @@ namespace LTSM {
             inline boost::asio::strand<boost::asio::any_io_executor> rfb_strand(void) const { return rfb_strand_; }
             inline boost::asio::strand<boost::asio::any_io_executor> xcb_strand(void) const { return xcb_strand_; }
 
-            void rfbMessagesShutdown(void);
             bool isContinueUpdatesSupport(void) const;
             bool isContinueUpdatesProcessed(void) const;
             bool isDecoderFFmpeg(void) const;

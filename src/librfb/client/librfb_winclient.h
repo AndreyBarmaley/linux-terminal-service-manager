@@ -45,6 +45,7 @@ namespace LTSM {
             void extClipboardSendBuf(std::vector<uint8_t>&&) override;
 
             void clientRecvCutTextEvent(std::vector<uint8_t> &&) override;
+            void xcbStop(void) override;
 
           public:
             WinClient(const boost::asio::any_io_executor&);

@@ -43,6 +43,8 @@
 #ifdef LTSM_PKCS11_AUTH
 #include "gnutls/x509.h"
 #include "gnutls/abstract.h"
+#include <gnutls/crypto.h>
+#include <gnutls/gnutls.h>
 #define GNUTLS_GNUTLSXX_NO_HEADERONLY 1
 #include "gnutls/gnutlsxx.h"
 #include "ltsm_ldap_wrapper.h"
@@ -375,6 +377,21 @@ namespace LTSM::LoginHelper {
         }
     };
 
+    std::vector<uint8_t> gnutlsRandomBytes(size_t bytesCount) {
+        if (bytesCount == 0) {
+            return {};
+        }
+
+        std::vector<uint8_t> res(bytesCount);
+
+        if(int err = gnutls_rnd(GNUTLS_RND_RANDOM, res.data(), res.size()); err != GNUTLS_E_SUCCESS) {
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_rnd", gnutls_strerror(err), err);
+            throw gnutls_error(NS_FuncNameS);
+        }
+
+        return res;
+    }
+
     std::unique_ptr<DatumAlloc> gnutlsEncryptData(const std::vector<uint8_t> & certder, const std::vector<uint8_t> & vals) {
         gnutls_x509_crt_t ptr1 = nullptr;
 
@@ -456,7 +473,7 @@ namespace LTSM::LoginHelper {
                                    QSsl::Der);
         auto pin = ui->lineEditPassword->text().toStdString();
         // generate 32byte hash
-        std::vector<uint8_t> hash1 = Tools::randomBytes(32);
+        std::vector<uint8_t> hash1 = gnutlsRandomBytes(32);
 
         Application::debug(DebugType::Pkcs11, "{}: hash1 random bytes: {}", NS_FuncNameV, hash1.size());
         setLabelInfo("check token...");

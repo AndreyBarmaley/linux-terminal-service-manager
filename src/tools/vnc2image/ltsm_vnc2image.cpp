@@ -140,7 +140,7 @@ namespace LTSM {
         }
 
         send_cancel_.emit(asio::cancellation_type::terminal);
-        RFB::ClientDecoder::rfbMessagesShutdown();
+        RFB::ClientDecoder::rfbStop();
     }
 
     XCB::Size Vnc2Image::clientSize(void) const {

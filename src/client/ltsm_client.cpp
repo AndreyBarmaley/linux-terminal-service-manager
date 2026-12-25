@@ -765,7 +765,7 @@ namespace LTSM {
     void ClientApp::stopContext(void) {
         try {
             asio::post(rfb_strand(), [this]() {
-                this->rfbMessagesShutdown();
+                rfbStop();
                 recv_cancel_.emit(asio::cancellation_type::terminal);
                 send_cancel_.emit(asio::cancellation_type::terminal);
             });
@@ -773,11 +773,12 @@ namespace LTSM {
                 sdl_cancel_.emit(asio::cancellation_type::terminal);
                 sdl_guard_.reset();
             });
-#ifdef __UNIX__
             asio::post(xcb_strand(), [this]() {
+                xcbStop();
+#ifdef __UNIX__
                 x11_cancel_.emit(asio::cancellation_type::terminal);
-            });
 #endif
+            });
             signals_.cancel();
 
             Application::debug(DebugType::App, "{}: client stopped", NS_FuncNameV);

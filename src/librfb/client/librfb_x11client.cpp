@@ -33,11 +33,17 @@ using namespace std::chrono_literals;
 using namespace boost;
 
 namespace LTSM {
-    RFB::X11Client::X11Client(const asio::any_io_executor& ctx) : ClientDecoder(ctx), clipboard_ready_{ctx} {
+    RFB::X11Client::X11Client(const asio::any_io_executor& ctx) : ClientDecoder(ctx), clipboard_ready_{xcb_strand()} {
         if(! displayConnect(-1,
                             XCB::InitModules::Xkb | XCB::InitModules::SelCopy | XCB::InitModules::SelPaste, nullptr)) {
             throw xcb_error(NS_FuncNameS);
         }
+    }
+
+    void RFB::X11Client::xcbStop(void) {
+        asio::dispatch(xcb_strand(), [this](){
+            clipboard_ready_.cancel();
+        });
     }
 
     void RFB::X11Client::extClipboardSendBuf(std::vector<uint8_t>&& buf) {

@@ -123,17 +123,22 @@ namespace LTSM {
 	}, asio::detached);
     }
 
-    void RFB::X11Server::rfbStop(void) {
+    void RFB::X11Server::asioStop(void) {
         resetFlag(ServerFlags::XcbAllowMessages);
-        ServerEncoder::asioStop();
 
-        rfb_cancel_.emit(asio::cancellation_type::terminal);
-        send_cancel_.emit(asio::cancellation_type::terminal);
-        xcb_cancel_.emit(asio::cancellation_type::terminal);
-        srv_cancel_.emit(asio::cancellation_type::terminal);
+        asio::post(rfb_strand(), [this]() {
+            ServerEncoder::asioStop();
+            rfb_cancel_.emit(asio::cancellation_type::terminal);
+            send_cancel_.emit(asio::cancellation_type::terminal);
+        });
+
+        asio::post(xcb_strand(), [this]() {
+            clipboard_ready_.cancel();
+            xcb_cancel_.emit(asio::cancellation_type::terminal);
+            srv_cancel_.emit(asio::cancellation_type::terminal);
+        });
 
         signals_.cancel();
-        clipboard_ready_.cancel();
     }
 
     asio::awaitable<void> RFB::X11Server::signalsHandler(void) {

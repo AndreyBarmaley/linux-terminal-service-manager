@@ -47,6 +47,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/bio.h>
+#include <openssl/rand.h>
 #endif
 
 #include <boost/asio.hpp>
@@ -534,6 +535,12 @@ namespace LTSM {
     std::vector<uint8_t> Tools::randomBytes(size_t bytesCount) {
         std::vector<uint8_t> res;
         res.reserve(bytesCount);
+#ifdef LTSM_WITH_OPENSSL
+        if (bytesCount > 0 && RAND_bytes(res.data(), static_cast<int>(bytesCount)) != 1) {
+            Application::error("{}: {} failed", NS_FuncNameV, "RAND_bytes");
+            throw std::runtime_error(NS_FuncNameS);
+        }
+#else
 
         std::random_device dev;
         // random_device operator()
@@ -543,7 +550,7 @@ namespace LTSM {
         while(bytesCount--) {
             res.push_back(byte255(rng));
         }
-
+#endif
         return res;
     }
 
