@@ -462,6 +462,15 @@ namespace LTSM {
         });
     }
 
+    
+
+    asio::awaitable<void> RFB::ClientDecoder::rfbSendMessagesAwait(void) {
+        for(;;) {
+            co_await sendQueueAwait();
+        }
+        co_return;
+    }
+
     asio::awaitable<void> RFB::ClientDecoder::sendQueueAwait(void) {
         boost::container::small_vector<BinaryBuf, TransferChannelSize> buffers;
         for(;;) {

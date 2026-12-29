@@ -874,12 +874,7 @@ namespace LTSM {
             asio::co_spawn(get_executor(), signalsHandler(), asio::detached);
 
             // after rfbHandshake: start async send queue
-            asio::co_spawn(rfb_strand(), [this]() -> asio::awaitable<void> {
-                    for(;;) {
-                        co_await sendQueueAwait();
-                    }
-                    co_return;
-                },
+            asio::co_spawn(rfb_strand(), rfbSendMessagesAwait(),
                 asio::bind_cancellation_slot(send_cancel_.slot(), [this](std::exception_ptr ptr) {
                     errorHandle(ptr);
                 })

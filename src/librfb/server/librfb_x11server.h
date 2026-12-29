@@ -57,7 +57,6 @@ namespace LTSM {
             std::optional<TimePoint> damage_tp_;
 
             int rfbExitCode_ = 0;
-	    [[maybe_unused]] const uint32_t fpsMax_ = 22;
             uint32_t lastCursorId_ = 0;
             uint16_t clipLocalTypes_ = 0;
             uint16_t clipRemoteTypes_ = 0;

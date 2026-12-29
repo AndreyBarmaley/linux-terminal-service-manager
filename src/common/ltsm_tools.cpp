@@ -532,27 +532,42 @@ namespace LTSM {
         return res;
     }
 
+#ifdef LTSM_WITH_OPENSSL
     std::vector<uint8_t> Tools::randomBytes(size_t bytesCount) {
         std::vector<uint8_t> res;
-#ifdef LTSM_WITH_OPENSSL
         res.resize(bytesCount);
         if (bytesCount > 0 && RAND_bytes(res.data(), static_cast<int>(bytesCount)) != 1) {
             Application::error("{}: {} failed", NS_FuncNameV, "RAND_bytes");
             throw std::runtime_error(NS_FuncNameS);
         }
-#else
-        res.reserve(bytesCount);
-        std::random_device dev;
-        // random_device operator()
-        std::mt19937 rng(dev());
-        std::uniform_int_distribution<std::mt19937::result_type> byte255(0, 255);
-
-        while(bytesCount--) {
-            res.push_back(byte255(rng));
-        }
-#endif
         return res;
     }
+#else
+    std::mt19937& threadRng() {
+        thread_local std::mt19937 rng = [] {
+            std::random_device rd;
+            std::array<std::random_device::result_type, 8> seedData{};
+            std::ranges::generate(seedData, std::ref(rd));
+            std::seed_seq seq(seedData.begin(), seedData.end());
+            return std::mt19937(seq);
+        }();
+        return rng;
+    }
+
+    std::vector<uint8_t> Tools::randomBytes(size_t bytesCount) {
+        std::vector<std::uint8_t> res(bytesCount);
+        auto& rng = threadRng();
+        std::size_t i = 0;
+        while (i < bytesCount) {
+            const auto word = rng();
+            const auto bytes = std::bit_cast<std::array<std::uint8_t, sizeof(word)>>(word);
+            const auto chunk = std::min(bytes.size(), bytesCount - i);
+            std::ranges::copy_n(bytes.begin(), chunk, res.begin() + static_cast<std::ptrdiff_t>(i));
+            i += chunk;
+        }
+        return res;
+    }
+#endif
 
     std::string Tools::randomHexString(size_t len) {
         return hexString(randomBytes(len), 2, "", false);
