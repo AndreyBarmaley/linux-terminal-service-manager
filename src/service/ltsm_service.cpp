@@ -962,16 +962,21 @@ namespace LTSM::Manager {
     }
 
     /* DBusAdaptor */
-    DBusAdaptor::DBusAdaptor(asio::io_context& ctx, DBusConnectionPtr conn, const std::filesystem::path & confile)
+    DBusAdaptor::DBusAdaptor(DBusConnectionPtr conn, const std::filesystem::path & confile)
         : ApplicationJsonConfig("ltsm_service", confile)
 #ifdef SDBUS_2_0_API
         , AdaptorInterfaces(*conn, sdbus::ObjectPath {LTSM::dbus_manager_service_path})
 #else
         , AdaptorInterfaces(*conn, LTSM::dbus_manager_service_path)
 #endif
-        , XvfbSessions(300), ioc_{ctx}, signals_{ioc_},
-            work_guard_{asio::make_work_guard(ioc_)}, childs_guard_{asio::make_strand(ioc_)},
-            timer_limit_{ioc_}, timer_ended_{childs_guard_}, timer_alive_{ioc_}, dbus_conn_{std::move(conn)} {
+        , XvfbSessions(300)
+        , thread_pool_{4}
+        , signals_{thread_pool_.get_executor()}
+        , childs_guard_{thread_pool_.get_executor()}
+        , timer_limit_{childs_guard_}
+        , timer_ended_{childs_guard_}
+        , timer_alive_{childs_guard_}
+        , dbus_conn_{std::move(conn)} {
         //
         checkConfigPathes();
         createRuntimeDir();
@@ -1011,7 +1016,7 @@ namespace LTSM::Manager {
         timer_alive_.expires_after(dur_alive_);
         timer_alive_.async_wait(std::bind(&DBusAdaptor::timerSessionsCheckConnectedAction, this, std::placeholders::_1));
 
-        inotifyWatchStart(ctx);
+        inotifyWatchStart(get_executor());
 
 #ifdef LTSM_WITH_AUDIT
         auditLog = std::make_unique<AuditService>();
@@ -1028,6 +1033,21 @@ namespace LTSM::Manager {
 #endif
         unregisterAdaptor();
         stop();
+    }
+
+    void DBusAdaptor::run(void) {
+        // sdbus background
+        dbus_conn_->enterEventLoopAsync();
+
+#ifdef LTSM_WITH_SYSTEMD
+        sd_notify(0, "READY=1");
+#endif
+
+        thread_pool_.join();
+        dbus_conn_->leaveEventLoop();
+#ifdef LTSM_WITH_SYSTEMD
+        sd_notify(0, "STOPPING=1");
+#endif
     }
 
     void DBusAdaptor::stop(void) noexcept {
@@ -1063,7 +1083,6 @@ namespace LTSM::Manager {
         child_pids_.clear();
 
         inotifyWatchStop();
-        work_guard_.reset();
     }
 
     void DBusAdaptor::createRuntimeDir(void) const {
@@ -1265,7 +1284,7 @@ namespace LTSM::Manager {
     }
 
     void DBusAdaptor::displayShutdownAsync(XvfbSessionPtr xvfb, bool emitSignal) {
-        asio::post(ioc_, std::bind(&DBusAdaptor::displayShutdown, this, std::move(xvfb), emitSignal));
+        asio::post(get_executor(), std::bind(&DBusAdaptor::displayShutdown, this, std::move(xvfb), emitSignal));
     }
 
     bool DBusAdaptor::displayShutdown(XvfbSessionPtr xvfb, bool emitSignal) {
@@ -1380,15 +1399,6 @@ namespace LTSM::Manager {
         };
 
         co_return co_await waitCallableDeadlineAwait(deadline_ms, checkSessionDisconnected);
-    }
-
-    template<typename Executor, typename Future>
-    void waitSafeFuture(const Executor& executor, Future& future) {
-        if(executor.running_in_this_thread()) {
-            while(future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-                static_cast<asio::io_context&>(executor.context()).run_one();
-            }
-        }
     }
 
     std::filesystem::path DBusAdaptor::createXauthFile(int displayNum, const std::vector<uint8_t> & mcookie) const {
@@ -1531,11 +1541,10 @@ namespace LTSM::Manager {
         auto sessionStartTimeout = configGetDouble("session:start:timeout", 3.f);
 
         // dbus thread safe
-        auto started = asio::co_spawn(ioc_,
+        auto started = asio::co_spawn(get_executor(),
             waitDisplaySessionStartedAwait(sess, 3000ms /* deadline ms*/), asio::use_future);
-        waitSafeFuture(ioc_.get_executor(), started);
 
-        // wait display session starting
+        // this DBUS thread and safe future - wait display session starting
         if(started.get()) {
             try {
                 // fix X11 socket pemissions 0660
@@ -1549,7 +1558,7 @@ namespace LTSM::Manager {
 
                 // system::logon
                 if(!loginMode) {
-                    asio::post(ioc_, [sess,cmd=configGetString("system:logon")](){
+                    asio::post(get_executor(), [sess,cmd=configGetString("system:logon")](){
                         runSystemScript(sess, cmd);
                     });
                 }
@@ -1646,16 +1655,13 @@ namespace LTSM::Manager {
             loginSess->authCache.reset();
 
             // dbus thread safe
-            auto started = asio::co_spawn(ioc_,
+            auto started = asio::co_spawn(get_executor(),
                 waitDisplaySessionStartedAwait(oldSess, 3000ms /* deadline ms*/), asio::use_future);
-
-            waitSafeFuture(ioc_.get_executor(), started);
 
             if(! started.get()) {
                 Application::error("{}: {} failed, display: {}", NS_FuncNameV, "start session", oldSess->displayNum);
                 return -1;
             }
-
 
             if(! oldSess->pamSession) {
                 Application::error("{}: pam error, display: {}", NS_FuncNameV, oldSess->displayNum);
@@ -1685,7 +1691,7 @@ namespace LTSM::Manager {
             emitSessionReconnect(remoteAddr, connType);
 
             if(configGetBoolean("session:kill:stop", false)) {
-                asio::post(ioc_, [oldSess](){
+                asio::post(get_executor(), [oldSess](){
                     auto script = std::string("/usr/bin/killall -s SIGCONT -u %{user}");
                     runSystemScript(oldSess, script);
                 });
@@ -1695,7 +1701,7 @@ namespace LTSM::Manager {
             runSessionScript(oldSess, configGetString("session:connect"));
 
             int res = oldSess->displayNum;
-            asio::co_spawn(ioc_, startSessionChannels(std::move(oldSess)), asio::detached);
+            asio::co_spawn(get_executor(), startSessionChannels(std::move(oldSess)), asio::detached);
 
             return res;
         }
@@ -1759,7 +1765,7 @@ namespace LTSM::Manager {
 
         newSess->dbusSetSessionKeyboardLayout();
         if(true) {
-            asio::post(ioc_, [newSess,system=configGetString("system:connect"),session=configGetString("session:connect")](){
+            asio::post(get_executor(), [newSess,system=configGetString("system:connect"),session=configGetString("session:connect")](){
                 runSystemScript(newSess, system);
                 runSessionScript(newSess, session);
             });
@@ -1770,7 +1776,7 @@ namespace LTSM::Manager {
 #endif
 
         int res = newSess->displayNum;
-        asio::co_spawn(ioc_, startSessionChannels(std::move(newSess)), asio::detached);
+        asio::co_spawn(get_executor(), startSessionChannels(std::move(newSess)), asio::detached);
 
         return res;
     }
@@ -1803,7 +1809,7 @@ namespace LTSM::Manager {
 
     void DBusAdaptor::busShutdownConnector(const int32_t & display) {
         Application::debug(DebugType::Dbus, "{}: display: {}", NS_FuncNameV, display);
-        asio::post(ioc_, [this, display]() {
+        asio::post(get_executor(), [this, display]() {
             this->emitShutdownConnector(display);
         });
     }
@@ -1811,7 +1817,7 @@ namespace LTSM::Manager {
     void DBusAdaptor::busShutdownService(void) {
         Application::debug(DebugType::Dbus, "{}: {}, pid: {}", NS_FuncNameV, "starting", getpid());
 
-        asio::post(ioc_, [this]() {
+        asio::post(get_executor(), [this]() {
             this->stop();
         });
     }
@@ -1840,7 +1846,7 @@ namespace LTSM::Manager {
             emitSessionIdleTimeout(ptr->displayNum, ptr->userInfo->user());
 
             if(ptr->idleDisconnect) {
-                asio::post(ioc_, [this, xvfb = std::move(ptr)]() {
+                asio::post(get_executor(), [this, xvfb = std::move(ptr)]() {
                     this->emitShutdownConnector(xvfb->displayNum);
                 });
             }
@@ -1936,14 +1942,14 @@ namespace LTSM::Manager {
 
             // stop user process
             if(configGetBoolean("session:kill:stop", false)) {
-                asio::post(ioc_, [ptr](){
+                asio::post(get_executor(), [ptr](){
                     auto script = std::string("/usr/bin/killall -s SIGSTOP -u %{user}");
                     runSystemScript(ptr, script);
                 });
             }
 
             emitSessionOffline(ptr->displayNum, ptr->userInfo->user());
-            asio::co_spawn(ioc_, stopSessionChannels(std::move(ptr)), asio::detached);
+            asio::co_spawn(get_executor(), stopSessionChannels(std::move(ptr)), asio::detached);
         }
     }
 
@@ -2034,7 +2040,8 @@ namespace LTSM::Manager {
     }
 
     asio::awaitable<void> DBusAdaptor::transferFileComplete(XvfbSessionPtr xvfb, std::string tmpfile, uint32_t filesz) const {
-        asio::steady_timer timer{ioc_};
+        auto ex = co_await asio::this_coro::executor;
+        asio::steady_timer timer{ex};
 
         while(true) {
             // check fill data complete
@@ -2121,7 +2128,7 @@ namespace LTSM::Manager {
         }
 
         //run background
-        asio::post(ioc_, std::bind(&DBusAdaptor::transferFilesRequestCommunication, this, std::move(xvfb),
+        asio::post(get_executor(), std::bind(&DBusAdaptor::transferFilesRequestCommunication, this, std::move(xvfb),
                     files, fmt::format("Can you receive remote files? ({})", files.size())));
 
         return true;
@@ -2134,7 +2141,7 @@ namespace LTSM::Manager {
 
         if(auto xvfb = findDisplaySession(display)) {
             //run background
-            asio::co_spawn(ioc_, std::bind(&DBusAdaptor::transferFileStartBackground, this,
+            asio::co_spawn(get_executor(), std::bind(&DBusAdaptor::transferFileStartBackground, this,
                     std::move(xvfb), tmpfile, dstfile, filesz), asio::detached);
             return true;
         }
@@ -2147,7 +2154,8 @@ namespace LTSM::Manager {
 
         // wait new session started
         if(xvfb->sessionOnlinedSec() < std::chrono::seconds(2)) {
-            asio::steady_timer timer{ioc_, 2s};
+            auto ex = co_await asio::this_coro::executor;
+            asio::steady_timer timer{ex, 2s};
             co_await timer.async_wait(asio::use_awaitable);
         }
 
@@ -2169,7 +2177,7 @@ namespace LTSM::Manager {
     }
 
     void DBusAdaptor::sendNotifyCallAsync(XvfbSessionPtr xvfb, std::string summary, std::string body, uint8_t icontype) const {
-        asio::co_spawn(ioc_, std::bind(&DBusAdaptor::sendNotifyCall, this, std::move(xvfb), std::move(summary), std::move(body), icontype), asio::detached);
+        asio::co_spawn(get_executor(), std::bind(&DBusAdaptor::sendNotifyCall, this, std::move(xvfb), std::move(summary), std::move(body), icontype), asio::detached);
     }
 
     void DBusAdaptor::busSendNotify(const int32_t & display, const std::string & summary, const std::string & body,
@@ -2238,7 +2246,7 @@ namespace LTSM::Manager {
                            NS_FuncNameV, display, login);
 
         if(auto xvfb = this->findDisplaySession(display)) {
-            asio::post(ioc_, std::bind(&DBusAdaptor::pamAuthenticate, this, std::move(xvfb), login, "******", true));
+            asio::post(get_executor(), std::bind(&DBusAdaptor::pamAuthenticate, this, std::move(xvfb), login, "******", true));
             return true;
         }
 
@@ -2252,7 +2260,7 @@ namespace LTSM::Manager {
                            NS_FuncNameV, display, login);
 
         if(auto xvfb = this->findDisplaySession(display)) {
-            asio::post(ioc_, std::bind(&DBusAdaptor::pamAuthenticate, this, std::move(xvfb), login, password, false));
+            asio::post(get_executor(), std::bind(&DBusAdaptor::pamAuthenticate, this, std::move(xvfb), login, password, false));
             return true;
         }
 
@@ -2350,11 +2358,10 @@ namespace LTSM::Manager {
                 // shutdown prev connect
                 emitShutdownConnector(userSess->displayNum);
                 // wait session: changes connected
-                auto status = asio::co_spawn(ioc_,
+                auto status = asio::co_spawn(get_executor(),
                     waitDisplaySessionDisconnectedAwait(userSess, 3000ms /* deadline ms*/), asio::use_future);
 
-                waitSafeFuture(ioc_.get_executor(), status);
-
+                // this DBUS thread and future safe
                 if(! status.get()) {
                     Application::warning("{}: {} failed, display: {}", NS_FuncNameV, "session disconnect", userSess->displayNum);
                 }
@@ -2483,8 +2490,8 @@ namespace LTSM::Manager {
                 pass = val;
             } else if(key == "pkcs11:auth") {
                 try {
-                    auto future = asio::co_spawn(ioc_, startPkcs11Listener(xvfb, ""), asio::use_future);
-                    waitSafeFuture(ioc_.get_executor(), future);
+                    auto future = asio::co_spawn(get_executor(), startPkcs11Listener(xvfb, ""), asio::use_future);
+                    // this is DBUS thread and future safe
                     future.wait();
                     emitHelperPkcs11ListennerStarted(display, xvfb->connectorId);
                 } catch(const std::exception& err) {
@@ -3099,7 +3106,7 @@ namespace LTSM::Manager {
             const std::string & password, const bool & action) {
         Application::info("{}: display: {}, user: {}", NS_FuncNameV, display, login);
 
-        asio::post(ioc_, [this, display, login, password, action]() {
+        asio::post(get_executor(), [this, display, login, password, action]() {
             this->emitHelperSetLoginPassword(display, login, password, action);
         });
     }
@@ -3123,7 +3130,7 @@ namespace LTSM::Manager {
     void DBusAdaptor::busRenderRect(const int32_t & display, const TupleRegion & rect, const TupleColor & color, const bool & fill) {
         Application::debug(DebugType::Dbus, "{}", NS_FuncNameV);
 
-        asio::post(ioc_, [this, display, rect, color, fill]() {
+        asio::post(get_executor(), [this, display, rect, color, fill]() {
             this->emitAddRenderRect(display, rect, color, fill);
         });
     }
@@ -3131,7 +3138,7 @@ namespace LTSM::Manager {
     void DBusAdaptor::busRenderText(const int32_t & display, const std::string & text, const TuplePosition & pos, const TupleColor & color) {
         Application::debug(DebugType::Dbus, "{}", NS_FuncNameV);
 
-        asio::post(ioc_, [this, display, text, pos, color]() {
+        asio::post(get_executor(), [this, display, text, pos, color]() {
             this->emitAddRenderText(display, text, pos, color);
         });
     }
@@ -3139,7 +3146,7 @@ namespace LTSM::Manager {
     void DBusAdaptor::busRenderClear(const int32_t & display) {
         Application::debug(DebugType::Dbus, "{}", NS_FuncNameV);
 
-        asio::post(ioc_, [this, display]() {
+        asio::post(get_executor(), [this, display]() {
             this->emitClearRenderPrimitives(display);
         });
     }
@@ -3223,36 +3230,15 @@ namespace LTSM::Manager {
             }
         }
 
-        auto dbus_conn = conn.get();
-        const size_t concurency = 4;
-
-        asio::io_context ctx{concurency};
-        asio::thread_pool pool{concurency};
-
         std::signal(SIGPIPE, SIG_IGN);
         std::signal(SIGHUP, SIG_IGN);
 
-        auto serviceAdaptor = std::make_unique<DBusAdaptor>(ctx, std::move(conn), confile);
+        auto serviceAdaptor = std::make_unique<DBusAdaptor>(std::move(conn), confile);
         Application::notice("{}: service started, uid: {}, gid: {}, pid: {}, version: {}",
                 NS_FuncNameV, getuid(), getgid(), getpid(), LTSM::service_version);
 
-        // sdbus background
-        dbus_conn->enterEventLoopAsync();
+        serviceAdaptor->run();
 
-#ifdef LTSM_WITH_SYSTEMD
-        sd_notify(0, "READY=1");
-#endif
-
-        for(auto it = 0; it < concurency; ++it) {
-            asio::post(pool, [&ctx](){ ctx.run(); });
-        }
-
-        pool.join();
-        dbus_conn->leaveEventLoop();
-
-#ifdef LTSM_WITH_SYSTEMD
-        sd_notify(0, "STOPPING=1");
-#endif
         Application::notice("{}: service stopped", NS_FuncNameV);
         serviceAdaptor.reset();
 

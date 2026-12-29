@@ -534,14 +534,14 @@ namespace LTSM {
 
     std::vector<uint8_t> Tools::randomBytes(size_t bytesCount) {
         std::vector<uint8_t> res;
-        res.reserve(bytesCount);
 #ifdef LTSM_WITH_OPENSSL
+        res.resize(bytesCount);
         if (bytesCount > 0 && RAND_bytes(res.data(), static_cast<int>(bytesCount)) != 1) {
             Application::error("{}: {} failed", NS_FuncNameV, "RAND_bytes");
             throw std::runtime_error(NS_FuncNameS);
         }
 #else
-
+        res.reserve(bytesCount);
         std::random_device dev;
         // random_device operator()
         std::mt19937 rng(dev());

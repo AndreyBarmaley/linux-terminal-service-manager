@@ -110,7 +110,6 @@ namespace LTSM {
             boost::asio::awaitable<void> rfbHostConnectAwait(std::string_view host, uint16_t port, bool no_delay = false);
             boost::asio::awaitable<void> rfbHandshakeAwait(const SecurityInfo &);
             boost::asio::awaitable<void> rfbRecvMessagesAwait(void);
-            boost::asio::awaitable<void> rfbSendMessagesAwait(void);
             boost::asio::awaitable<void> sendQueueAwait(void);
 
             void asyncSendBuf(BinaryBuf&&);

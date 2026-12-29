@@ -787,6 +787,24 @@ namespace LTSM {
         }
     }
 
+    void ClientApp::errorHandle(std::exception_ptr ptr) {
+        if(!ptr) {
+            return;
+        }
+
+        try {
+            std::rethrow_exception(ptr);
+        } catch(const system::system_error& err) {
+            if(auto ec = err.code(); ec != asio::error::operation_aborted) {
+                Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
+                stop();
+            }
+        } catch(const std::exception& err) {
+            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
+            stop();
+        }
+    }
+
 #ifdef __UNIX__
     asio::awaitable<void> ClientApp::x11EventsLoop(void) {
         auto ex = co_await asio::this_coro::executor;
@@ -856,8 +874,16 @@ namespace LTSM {
             asio::co_spawn(get_executor(), signalsHandler(), asio::detached);
 
             // after rfbHandshake: start async send queue
-            asio::co_spawn(rfb_strand(), rfbSendMessagesAwait(),
-                asio::bind_cancellation_slot(send_cancel_.slot(), asio::detached));
+            asio::co_spawn(rfb_strand(), [this]() -> asio::awaitable<void> {
+                    for(;;) {
+                        co_await sendQueueAwait();
+                    }
+                    co_return;
+                },
+                asio::bind_cancellation_slot(send_cancel_.slot(), [this](std::exception_ptr ptr) {
+                    errorHandle(ptr);
+                })
+            );
 
             // rfb messages loop
             try {

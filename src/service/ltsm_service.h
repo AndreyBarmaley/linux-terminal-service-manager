@@ -362,9 +362,8 @@ namespace LTSM::Manager {
         const std::chrono::seconds dur_ended_{1};
         const std::chrono::seconds dur_alive_{20};
 
-        boost::asio::io_context & ioc_;
+        mutable boost::asio::thread_pool thread_pool_;
         boost::asio::signal_set signals_;
-        boost::asio::executor_work_guard<boost::asio::io_context::executor_type> work_guard_;
         boost::asio::strand<boost::asio::any_io_executor> childs_guard_;
 
         boost::asio::steady_timer timer_limit_;
@@ -401,6 +400,8 @@ namespace LTSM::Manager {
         void checkConfigPathes(void) const;
         void createRuntimeDir(void) const;
 
+        boost::asio::any_io_executor get_executor(void) const { return thread_pool_.get_executor(); }
+
       protected:
         void retrowException(std::exception_ptr);
         std::filesystem::path createXauthFile(int display, const std::vector<uint8_t> & mcookie) const;
@@ -415,11 +416,12 @@ namespace LTSM::Manager {
         void sendNotifyCallAsync(XvfbSessionPtr xvfb, std::string summary, std::string body, uint8_t icontype) const;
 
       public:
-        DBusAdaptor(boost::asio::io_context &, DBusConnectionPtr, const std::filesystem::path & confile);
+        DBusAdaptor(DBusConnectionPtr, const std::filesystem::path & confile);
         ~DBusAdaptor();
 
         // ApplicationJsonConfig interface
         void configReloadedEvent(void) override;
+        void run(void);
 
       private: /* virtual dbus methods */
         int32_t busGetServiceVersion(void) override;

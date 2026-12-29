@@ -490,24 +490,6 @@ namespace LTSM {
         co_return;
     }
 
-    asio::awaitable<void> RFB::ClientDecoder::rfbSendMessagesAwait(void) {
-        try {
-            for(;;) {
-                co_await sendQueueAwait();
-            }
-        } catch(const system::system_error& err) {
-            if(auto ec = err.code(); ec != asio::error::operation_aborted) {
-                Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                rfbStop();
-            }
-        } catch(const std::exception& err) {
-            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            rfbStop();
-        }
-
-        co_return;
-    }
-
     void RFB::ClientDecoder::asyncSendBuf(BinaryBuf&& buf) {
         if(! packets_channel_.is_open()) {
             Application::warning("{}: transfer channel invalid", NS_FuncNameV);

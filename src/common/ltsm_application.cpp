@@ -574,9 +574,9 @@ namespace LTSM {
         return true;
     }
 
-    bool ApplicationJsonConfig::inotifyWatchStart(boost::asio::io_context& ctx) {
+    bool ApplicationJsonConfig::inotifyWatchStart(boost::asio::any_io_executor exe) {
         if(! watcher) {
-            watcher = std::make_unique<WatchModification>(ctx, std::bind(& ApplicationJsonConfig::closeWriteEvent, this, std::placeholders::_1));
+            watcher = std::make_unique<WatchModification>(exe, std::bind(& ApplicationJsonConfig::closeWriteEvent, this, std::placeholders::_1));
         }
 
         return watcher->inotifyWatchStart(configGetString("config:path"));
