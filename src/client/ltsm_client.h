@@ -179,7 +179,8 @@ namespace LTSM {
 
         void stop(void);
         void stopContext(void);
-
+        void errorHandle(std::exception_ptr);
+            
       public:
         ClientApp(int threads, int argc, char** const argv);
 

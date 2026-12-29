@@ -220,8 +220,8 @@ namespace LTSM {
         WatchModification & operator=(const WatchModification &) = delete;
 
       public:
-        WatchModification(boost::asio::io_context& ctx, const WatchModificationCb & cb)
-            : _inotifyStream{ctx}, closeWriteCb(cb) {};
+        WatchModification(boost::asio::any_io_executor ex, const WatchModificationCb & cb)
+            : _inotifyStream{ex}, closeWriteCb(cb) {};
         ~WatchModification();
 
         bool inotifyWatchStart(const std::filesystem::path &);
@@ -235,7 +235,7 @@ namespace LTSM {
       protected:
         void closeWriteEvent(const std::string &);
 
-        bool inotifyWatchStart(boost::asio::io_context&);
+        bool inotifyWatchStart(boost::asio::any_io_executor);
         void inotifyWatchStop(void);
         void readDefaultConfig(void);
 

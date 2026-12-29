@@ -462,6 +462,15 @@ namespace LTSM {
         });
     }
 
+    
+
+    asio::awaitable<void> RFB::ClientDecoder::rfbSendMessagesAwait(void) {
+        for(;;) {
+            co_await sendQueueAwait();
+        }
+        co_return;
+    }
+
     asio::awaitable<void> RFB::ClientDecoder::sendQueueAwait(void) {
         boost::container::small_vector<BinaryBuf, TransferChannelSize> buffers;
         for(;;) {
@@ -485,24 +494,6 @@ namespace LTSM {
             auto ex = co_await asio::this_coro::executor;
             asio::steady_timer tm_delay{ex, 1ms};
             co_await tm_delay.async_wait(asio::use_awaitable);
-        }
-
-        co_return;
-    }
-
-    asio::awaitable<void> RFB::ClientDecoder::rfbSendMessagesAwait(void) {
-        try {
-            for(;;) {
-                co_await sendQueueAwait();
-            }
-        } catch(const system::system_error& err) {
-            if(auto ec = err.code(); ec != asio::error::operation_aborted) {
-                Application::error("{}: system error: {}, code: {}", NS_FuncNameV, ec.message(), ec.value());
-                rfbStop();
-            }
-        } catch(const std::exception& err) {
-            Application::error("{}: exception: {}", NS_FuncNameV, err.what());
-            rfbStop();
         }
 
         co_return;
