@@ -2,7 +2,7 @@ function(CommonDefaults)
     set(LTSM_WITH_FB_PARALLELS OFF PARENT_SCOPE)
     set(LTSM_WITH_XCB_ERRORS ON PARENT_SCOPE)
 
-    list(APPEND OPTS SDBUS JSON PNG SDL GNUTLS GSSAPI PKCS11 SYSTEMD FFMPEG DECODER ENCODER LDAP ZLIB BOOST OPENSSL)
+    list(APPEND OPTS SDBUS JSON PNG SDL GSSAPI PKCS11 SYSTEMD FFMPEG DECODER ENCODER LDAP ZLIB BOOST OPENSSL)
 
     foreach(ARG IN ITEMS ${OPTS})
         string(JOIN "" PARAM LTSM_WITH_ ${ARG})
@@ -138,7 +138,7 @@ if(LTSM_BUILD_SERVER)
 
         set(LTSM_HELPER_PKCS11_AUTH ON CACHE BOOL "helper: pkcs11 auth")
 
-        CommonDefaults(SDBUS JSON SYSTEMD GNUTLS LDAP BOOST)
+        CommonDefaults(SDBUS JSON SYSTEMD LDAP BOOST OPENSSL)
 
         set(CMAKE_AUTOMOC ON)
         set(CMAKE_AUTORCC ON)
@@ -268,7 +268,6 @@ endif()
 if(NOT LTSM_SERVER_BUILD_CONNECTOR)
     unset(LTSM_SERVER_CONNECTOR_RDP CACHE)
     unset(LTSM_CONNECTOR_GSSAPI_AUTH CACHE)
-    unset(LTSM_CONNECTOR_GNUTLS_SUPPORT CACHE)
     unset(LTSM_CONNECTOR_FFMPEG_SUPPORT CACHE)
 endif()
 
@@ -320,7 +319,6 @@ if(LTSM_BUILD_CLIENT)
 else()
     unset(LTSM_CLIENT_PKCS11_AUTH CACHE)
     unset(LTSM_CLIENT_GSSAPI_AUTH CACHE)
-    unset(LTSM_CLIENT_GNUTLS_SUPPORT CACHE)
     unset(LTSM_CLIENT_FFMPEG_SUPPORT CACHE)
     unset(LTSM_CLIENT_SCARD_REDIRECT CACHE)
     unset(LTSM_CLIENT_AUDIO_REDIRECT CACHE)
@@ -332,7 +330,7 @@ if(LTSM_BUILD_TOOLS)
     project(ltsm_vnc2image)
     set(CUR_TARGET ltsm_vnc2image)
 
-    CommonDefaults(PNG JSON DECODER GNUTLS GSSAPI ZLIB BOOST OPENSSL SDL)
+    CommonDefaults(PNG JSON DECODER  GSSAPI ZLIB BOOST OPENSSL SDL)
 
     add_executable(${CUR_TARGET})
     target_include_directories(${CUR_TARGET} PRIVATE common channels librfb)
@@ -348,7 +346,7 @@ if(LTSM_BUILD_TOOLS)
     project(ltsm_x11vnc)
     set(CUR_TARGET ltsm_x11vnc)
 
-    CommonDefaults(GNUTLS GSSAPI JSON ENCODER ZLIB SDL BOOST OPENSSL)
+    CommonDefaults(GSSAPI JSON ENCODER ZLIB SDL BOOST OPENSSL)
 
     add_executable(${CUR_TARGET} tools/x11vnc/ltsm_x11vnc.cpp tools/x11vnc/ltsm_connector_x11vnc.cpp)
     target_include_directories(${CUR_TARGET} PRIVATE common channels librfb)

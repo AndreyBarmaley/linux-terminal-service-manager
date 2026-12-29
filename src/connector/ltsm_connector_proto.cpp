@@ -285,14 +285,14 @@ namespace LTSM::Connector {
         RFB::SecurityInfo secInfo;
         secInfo.authNone = true;
         secInfo.authVnc = false;
-        secInfo.authVenCrypt = ! config().getBoolean("vnc:gnutls:disable", false);
-        secInfo.tlsPriority = config().getString("vnc:gnutls:priority", "NORMAL:+ANON-ECDH:+ANON-DH");
-        secInfo.tlsAnonMode = config().getBoolean("vnc:gnutls:anonmode", true);
-        secInfo.caFile = config().getString("vnc:gnutls:cafile");
-        secInfo.certFile = config().getString("vnc:gnutls:certfile");
-        secInfo.keyFile = config().getString("vnc:gnutls:keyfile");
-        secInfo.crlFile = config().getString("vnc:gnutls:crlfile");
-        secInfo.tlsDebug = config().getInteger("vnc:gnutls:debug", 0);
+        secInfo.authVenCrypt = ! config().getBoolean("vnc:tls:disable", false);
+        secInfo.tlsPriority = config().getString("vnc:tls:priority", "NORMAL:+ANON-ECDH:+ANON-DH");
+        secInfo.tlsAnonMode = config().getBoolean("vnc:tls:anonmode", true);
+        secInfo.caFile = config().getString("vnc:tls:cafile");
+        secInfo.certFile = config().getString("vnc:tls:certfile");
+        secInfo.keyFile = config().getString("vnc:tls:keyfile");
+        secInfo.crlFile = config().getString("vnc:tls:crlfile");
+        secInfo.tlsDebug = config().getInteger("vnc:tls:debug", 0);
 #ifdef LTSM_WITH_GSSAPI
         secInfo.authKrb5 = ! config().getBoolean("vnc:kerberos:disable", false);
         secInfo.krb5Service = config().getString("vnc:kerberos:service", "TERMSRV");

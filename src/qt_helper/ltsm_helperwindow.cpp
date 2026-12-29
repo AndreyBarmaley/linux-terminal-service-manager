@@ -41,12 +41,10 @@
 #include <QSslCertificate>
 
 #ifdef LTSM_PKCS11_AUTH
-#include "gnutls/x509.h"
-#include "gnutls/abstract.h"
-#include <gnutls/crypto.h>
-#include <gnutls/gnutls.h>
-#define GNUTLS_GNUTLSXX_NO_HEADERONLY 1
-#include "gnutls/gnutlsxx.h"
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
 #include "ltsm_ldap_wrapper.h"
 #endif
 
@@ -360,83 +358,98 @@ namespace LTSM::LoginHelper {
     }
 
 #ifdef LTSM_PKCS11_AUTH
-    struct gnutls_error : public std::runtime_error {
-        explicit gnutls_error(std::string_view what) : std::runtime_error(view2string(what)) {}
+    struct OpensslErrorInfo {
+        unsigned long code = 0;
+        std::string message;
     };
 
-    struct DatumAlloc : gnutls_datum_t {
-        DatumAlloc(const gnutls_datum_t & dt) {
-            data = dt.data;
-            size = dt.size;
+    OpensslErrorInfo lastOpensslError() {
+        unsigned long code = ERR_get_error();
+
+        if(code == 0) {
+            return { 0, "unknown error" };
         }
 
-        ~DatumAlloc() {
-            if(data && size) {
-                gnutls_free(data);
-            }
-        }
-    };
-
-    std::vector<uint8_t> gnutlsRandomBytes(size_t bytesCount) {
-        if (bytesCount == 0) {
-            return {};
-        }
-
-        std::vector<uint8_t> res(bytesCount);
-
-        if(int err = gnutls_rnd(GNUTLS_RND_RANDOM, res.data(), res.size()); err != GNUTLS_E_SUCCESS) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_rnd", gnutls_strerror(err), err);
-            throw gnutls_error(NS_FuncNameS);
-        }
-
-        return res;
+        char buf[256] = {};
+        ERR_error_string_n(code, buf, sizeof(buf));
+        ERR_clear_error();
+        return { code, buf };
     }
 
-    std::unique_ptr<DatumAlloc> gnutlsEncryptData(const std::vector<uint8_t> & certder, const std::vector<uint8_t> & vals) {
-        gnutls_x509_crt_t ptr1 = nullptr;
-
-        if(int err = gnutls_x509_crt_init(& ptr1); err != GNUTLS_E_SUCCESS) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_x509_crt_init", gnutls_strerror(err),
-                               err);
-            throw gnutls_error(NS_FuncNameS);
+    std::vector<uint8_t> rsaEncryptData(const std::vector<uint8_t> & certder, const std::vector<uint8_t> & vals) {
+        if(certder.size() > static_cast<size_t>(std::numeric_limits<long>::max())) {
+            Application::error("{}: certificate buffer is too large", NS_FuncNameV);
+            throw std::runtime_error(NS_FuncNameS);
         }
 
-        const gnutls_datum_t dt1 = { .data = (unsigned char*) certder.data(), .size = (unsigned int) certder.size() };
-        const gnutls_datum_t dt2 = { .data = (unsigned char*) vals.data(), .size = (unsigned int) vals.size() };
-        std::unique_ptr<gnutls_x509_crt_int, void(*)(gnutls_x509_crt_t)> cert = { ptr1, gnutls_x509_crt_deinit };
+        ERR_clear_error();
 
-        if(int err = gnutls_x509_crt_import(cert.get(), & dt1, GNUTLS_X509_FMT_DER); err != GNUTLS_E_SUCCESS) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_x509_crt_import", gnutls_strerror(err),
-                               err);
-            throw gnutls_error(NS_FuncNameS);
+        const unsigned char* p = certder.data();
+        std::unique_ptr<X509, decltype(&X509_free)> cert(
+            d2i_X509(nullptr, &p, static_cast<long>(certder.size())),
+            &X509_free
+        );
+
+        if(! cert) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "d2i_X509", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
         }
 
-        gnutls_pubkey_t ptr2 = nullptr;
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(
+            X509_get_pubkey(cert.get()),
+            &EVP_PKEY_free
+        );
 
-        if(int err = gnutls_pubkey_init(& ptr2); GNUTLS_E_SUCCESS != err) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_pubkey_init", gnutls_strerror(err), err);
-            throw gnutls_error(NS_FuncNameS);
+        if(! pkey) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "X509_get_pubkey", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
         }
 
-        std::unique_ptr<gnutls_pubkey_st, void(*)(gnutls_pubkey_t)> pkey = { ptr2, gnutls_pubkey_deinit };
+        std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(
+            EVP_PKEY_CTX_new(pkey.get(), nullptr),
+            &EVP_PKEY_CTX_free
+        );
 
-        if(int err = gnutls_pubkey_import_x509(pkey.get(), cert.get(), 0); GNUTLS_E_SUCCESS != err) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_pubkey_import_x509",
-                               gnutls_strerror(err), err);
-            throw gnutls_error(NS_FuncNameS);
+        if(! ctx) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "EVP_PKEY_CTX_new", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
         }
 
-        gnutls_datum_t res;
-
-        if(int err = gnutls_pubkey_encrypt_data(pkey.get(), 0, & dt2, & res); GNUTLS_E_SUCCESS != err) {
-            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "gnutls_pubkey_encrypt_data",
-                               gnutls_strerror(err), err);
-            throw gnutls_error(NS_FuncNameS);
+        if(EVP_PKEY_encrypt_init(ctx.get()) <= 0) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "EVP_PKEY_encrypt_init", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
         }
 
-        return std::make_unique<DatumAlloc>(res);
+        // Соответствует поведению gnutls_pubkey_encrypt_data с flags = 0 для RSA
+        if(EVP_PKEY_CTX_set_rsa_padding(ctx.get(), RSA_PKCS1_PADDING) <= 0) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "EVP_PKEY_CTX_set_rsa_padding", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
+        }
+
+        size_t outlen = 0;
+
+        if(EVP_PKEY_encrypt(ctx.get(), nullptr, &outlen, vals.data(), vals.size()) <= 0) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} (size) failed, error: {}, code: {}", NS_FuncNameV, "EVP_PKEY_encrypt", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
+        }
+
+        std::vector<uint8_t> out(outlen);
+
+        if(EVP_PKEY_encrypt(ctx.get(), out.data(), &outlen, vals.data(), vals.size()) <= 0) {
+            const auto err = lastOpensslError();
+            Application::error("{}: {} failed, error: {}, code: {}", NS_FuncNameV, "EVP_PKEY_encrypt", err.message, err.code);
+            throw std::runtime_error(NS_FuncNameS);
+        }
+
+        out.resize(outlen);
+        return out;
     }
-
 #endif
 
     void LoginWindow::loginClicked(void) {
@@ -473,7 +486,7 @@ namespace LTSM::LoginHelper {
                                    QSsl::Der);
         auto pin = ui->lineEditPassword->text().toStdString();
         // generate 32byte hash
-        std::vector<uint8_t> hash1 = gnutlsRandomBytes(32);
+        std::vector<uint8_t> hash1 = Tools::randomBytes(32);
 
         Application::debug(DebugType::Pkcs11, "{}: hash1 random bytes: {}", NS_FuncNameV, hash1.size());
         setLabelInfo("check token...");
@@ -487,10 +500,10 @@ namespace LTSM::LoginHelper {
         };
 
         try {
-            auto dt = gnutlsEncryptData(certPtr->objectValue, hash1);
-            Application::debug(DebugType::Pkcs11, "{}: hash1 encrypted size: {}", NS_FuncNameV, dt->size);
+            auto enc = rsaEncryptData(certPtr->objectValue, hash1);
+            Application::debug(DebugType::Pkcs11, "{}: hash1 encrypted size: {}", NS_FuncNameV, enc.size());
 
-            std::vector<uint8_t> hash2 = pkcs11->decryptData(tokenPtr->slotId, pin, certPtr->objectId, dt->data, dt->size,
+            std::vector<uint8_t> hash2 = pkcs11->decryptData(tokenPtr->slotId, pin, certPtr->objectId, enc.data(), enc.size(),
                                          CKM_RSA_PKCS);
 
             Application::debug(DebugType::Pkcs11, "{}: hash2 decrypted size: {}", NS_FuncNameV, hash2.size());
@@ -580,7 +593,8 @@ namespace LTSM::LoginHelper {
 
             if(auto res = ldap->search(LDAP_SCOPE_SUBTREE, { "userCertificate" }, "userCertificate;binary=*"); res.size()) {
                 if(auto it = std::ranges::find_if(res, [&der](auto & st) {
-                    return st.hasValue(der.data(), der.size()); }); it != res.end()) {
+                return st.hasValue(der.data(), der.size());
+                }); it != res.end()) {
                     if(res = ldap->search(LDAP_SCOPE_BASE, { "uid" }, nullptr, it->dn()); res.size())
                         login = view2string(res.front().valueString());
                 }
